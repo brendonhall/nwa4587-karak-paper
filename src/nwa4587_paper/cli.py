@@ -200,6 +200,12 @@ def build_parser() -> argparse.ArgumentParser:
     _import_stages()
     p = argparse.ArgumentParser(prog="paper", description="Regenerate the NWA 4587 paper results.")
     sub = p.add_subparsers(dest="cmd", required=True)
+    from .experiments.runner import execute
+    sp = sub.add_parser("experiment", help="run a submission experiment in a separate result directory")
+    sp.add_argument("experiment", choices=["audit", "tima", "pass2", "baselines", "verify"])
+    sp.add_argument("--config", required=True)
+    sp.add_argument("--method", help="one baseline condition; omit to execute the fixed matrix sequentially")
+    sp.set_defaults(func=execute)
     for name in STAGE_ORDER:
         sp = sub.add_parser(name, help=f"run the {name} stage")
         _add_common(sp)

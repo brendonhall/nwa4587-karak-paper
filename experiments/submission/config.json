@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "karak_revision": "7ccd7a79659a50c1fad78b177259688a2d691b0a",
+  "paths": {
+    "h5": "../../results/paperflow.h5",
+    "eds": "../../data/eds",
+    "tima": "../../data/tima/phases.png",
+    "run_record": "../../../karak/output/nwa4587/item2/paperflow/runs/2026-10-07T22-36-26Z/run.json",
+    "karak_root": "../../../karak",
+    "output": "../../results/submission"
+  },
+  "comparison": {
+    "dx": 1919,
+    "dy": 1051,
+    "mapping_status": "conservative preliminary; author review pending"
+  },
+  "baselines": {
+    "seed": 42,
+    "sample_n": 500000,
+    "k": [
+      11,
+      16
+    ],
+    "min_cluster_size": 100,
+    "min_samples": 25,
+    "knn_k": 5,
+    "cosine_threshold": 0.8,
+    "threshold_rationale": "Retain the historical permissive correspondence threshold for comparability; report full cosine/overlap matrices and do not interpret matching as identification."
+  }
+}
