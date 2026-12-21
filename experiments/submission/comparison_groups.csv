@@ -1,0 +1,33 @@
+source,label_key,split_group,combined_group,disposition,reason,evidence
+karak,Ilmenite,,,exclude,ambiguous_identity,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Silica polymorph,Silica,Silica,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Plagioclase,Plagioclase,Plagioclase,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Epoxy,,,exclude,epoxy,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Fe-Ti-Cr Spinel,,,exclude,ambiguous_identity,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Calcite,Calcite,Calcite,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Fe Oxyhydroxide,,,exclude,ambiguous_identity,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Zn-bearing Phase,,,exclude,unsupported_class,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Xenotime,,,exclude,unsupported_class,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Ferroan Olivine,,,exclude,ambiguous_identity,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Weathering Assemblage,,,exclude,unsupported_class,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Pigeonite,Low-Ca pyroxene,Pyroxene,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Augite,High-Ca pyroxene,Pyroxene,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Merrillite,Phosphates,Phosphates,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Chlorapatite,Phosphates,Phosphates,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+karak,Unassigned,,,exclude,unassigned,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Plagioclase,Plagioclase,Plagioclase,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Pyroxene low-Ca,Low-Ca pyroxene,Pyroxene,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Pyroxene high-Ca,High-Ca pyroxene,Pyroxene,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Ilmenite Cr,,,exclude,ambiguous_identity,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Olivine+Ilmenite,,,exclude,ambiguous_identity,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Pyroxene Bi,,,exclude,unsupported_class,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Apatite,Phosphates,Phosphates,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Calcite,Calcite,Calcite,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Quartz,Silica,Silica,include,,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Unknown1,,,exclude,unsupported_class,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Mixture,,,exclude,unsupported_class,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Troilite,,,exclude,unsupported_class,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Unknown2,,,exclude,unsupported_class,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Hematite/Magnetite,,,exclude,ambiguous_identity,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Decode distance rejection,,,exclude,decode_unresolved,Conservative correspondence from existing export; species identities remain provisional; author review pending
+tima,Achromatic suppression,,,exclude,decode_unresolved,Conservative correspondence from existing export; species identities remain provisional; author review pending

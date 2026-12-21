@@ -196,13 +196,16 @@ class Run:
 
     @cached_property
     def labels_1x(self) -> np.ndarray:
+        return self.assemble_labels_1x(preserve_epoxy=False)
+
+    def assemble_labels_1x(self, *, preserve_epoxy: bool = True) -> np.ndarray:
         """2x labels repeated ratio x ratio, clipped to the hires shape, with the hires
         labels on top where defined. Epoxy becomes -1 (the old PNG decode did the same)."""
         r = self.geometry.ratio
         up = np.repeat(np.repeat(self.labels, r, 0), r, 1)
         h, w = self.hires_labels.shape
         out = up[:h, :w].astype(np.int16)
-        if self.has(C.EPOXY_KEY):
+        if not preserve_epoxy and self.has(C.EPOXY_KEY):
             out[out == self.phase(C.EPOXY_KEY)] = -1
         defined = self.hires_labels >= 0
         out[defined] = self.hires_labels[defined]
