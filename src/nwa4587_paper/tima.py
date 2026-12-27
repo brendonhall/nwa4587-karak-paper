@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
@@ -14,6 +15,7 @@ from matplotlib.patches import Patch  # noqa: E402
 
 from . import constants as C  # noqa: E402
 from . import numbers as N  # noqa: E402
+from . import render  # noqa: E402
 from . import tima_core as T  # noqa: E402
 from .io import DataPaths, MissingInput, Run  # noqa: E402
 from .tables import _tex_escape  # noqa: E402
@@ -40,22 +42,41 @@ N.register({
 })
 
 RC = {"font.family": "sans-serif", "font.size": 8.5, "pdf.fonttype": 42}
-FIG_W = 6.69
-FIG3_PANEL_W = 3.15
-FIG3_LEGEND_H = 0.85
-FIG3_MARGIN_H = 0.35
-FIG4_IMG_FRAC = 0.65
-FIG4_EXTRA_H = 0.5
-FIG5_GAP = 0.1
-FIG5_EXTRA_H = 0.7
-TITLE_PT = 9
-LEGEND_PT = 7
+STYLE: dict[str, object] = {
+    "fig_w": 6.69,                  # inches, all three figures
+    "font_pt": RC["font.size"],     # base font size (rc font.size)
+    "title_pt": 9, "legend_pt": 7,
+    "fig3_panel_w": 3.15, "fig3_legend_h": 0.85, "fig3_margin_h": 0.35,   # inches
+    "fig3_legend_ncol": 3,
+    "fig4_img_frac": 0.65, "fig4_extra_h": 0.5,     # fraction of fig_w; inches
+    "fig4_bar_label_pt": 6,
+    "fig5_gap": 0.1, "fig5_extra_h": 0.7,           # inches
+    "fig5_legend_pt": 7.5, "fig5_legend_ncol": 3,
+}
+SAVE_KW: dict = {"bbox_inches": "tight"}
 
 
-def _save(fig, base: Path) -> None:
-    for ext in ("pdf", "png"):
-        fig.savefig(base.with_suffix(f".{ext}"), dpi=300, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
+@dataclass(frozen=True, eq=False)
+class Result:
+    numbers: dict
+    k: np.ndarray                   # pipeline labels at 1x on the aligned TIMA grid
+    t: np.ndarray                   # TIMA labels on the same grid
+    mapping: dict                   # split-mode pipeline label -> key, name, TIMA labels
+    agree: np.ndarray               # split-mode agreement and inclusion masks
+    included: np.ndarray
+    accuracy: float                 # split-mode overall accuracy
+    window: tuple[int, int, int, int]   # Fig 5 x0, y0, size, n_both_pyroxene
+    high_label: int                 # pipeline labels of the Fig 5 high-Ca and low-Ca pyroxene
+    low_label: int
+    keys: dict[int, str]            # pipeline label -> phase key
+    conf_split: object              # confusion results, for the CSVs
+    conf_combined: object
+    mapping_combined: dict
+    rare_full: dict                 # tima_rare_phases.json
+
+
+def _rc(s) -> dict:
+    return {**RC, "font.size": s.font_pt}
 
 
 def _pyx(k, run: Run, t) -> tuple[np.ndarray, np.ndarray]:
@@ -129,21 +150,25 @@ def _legend_entries(mapping, colors) -> list[Patch]:
     return entries
 
 
-def _fig3(k, t, mapping, path: Path) -> None:
-    h, w = k.shape
-    ka, ta, colors = _fig3_images(k, t, mapping)
-    panel_h = FIG3_PANEL_W * h / w
-    fig_h = panel_h + FIG3_LEGEND_H + FIG3_MARGIN_H
-    fig, axes = plt.subplots(1, 2, figsize=(FIG_W, fig_h), gridspec_kw={"wspace": 0.04})
-    for ax, img, title in zip(axes, (ka, ta), (C.FIG3_TITLE_A, C.FIG3_TITLE_B)):
-        ax.imshow(img, interpolation="nearest")
-        ax.set_axis_off()
-        ax.set_title(title, fontsize=TITLE_PT, fontweight="bold", loc="left", pad=4)
-    fig.subplots_adjust(left=0.01, right=0.99, top=0.96, bottom=FIG3_LEGEND_H / fig_h)
-    fig.legend(handles=_legend_entries(mapping, colors), loc="lower center", ncol=3, fontsize=LEGEND_PT,
-               framealpha=0.95, edgecolor=C.FIG_LEGEND_EDGE_COLOR, borderaxespad=0.3,
-               handlelength=1.2, handletextpad=0.5, columnspacing=1.0)
-    _save(fig, path)
+def figure_phase_comparison(result: Result, **style):
+    """Fig 3 as a Figure; style overrides any key of STYLE."""
+    s = render.style(STYLE, style)
+    k, t, mapping = result.k, result.t, result.mapping
+    with plt.rc_context(_rc(s)):
+        h, w = k.shape
+        ka, ta, colors = _fig3_images(k, t, mapping)
+        panel_h = s.fig3_panel_w * h / w
+        fig_h = panel_h + s.fig3_legend_h + s.fig3_margin_h
+        fig, axes = plt.subplots(1, 2, figsize=(s.fig_w, fig_h), gridspec_kw={"wspace": 0.04})
+        for ax, img, title in zip(axes, (ka, ta), (C.FIG3_TITLE_A, C.FIG3_TITLE_B)):
+            ax.imshow(img, interpolation="nearest")
+            ax.set_axis_off()
+            ax.set_title(title, fontsize=s.title_pt, fontweight="bold", loc="left", pad=4)
+        fig.subplots_adjust(left=0.01, right=0.99, top=0.96, bottom=s.fig3_legend_h / fig_h)
+        fig.legend(handles=_legend_entries(mapping, colors), loc="lower center", ncol=s.fig3_legend_ncol,
+                   fontsize=s.legend_pt, framealpha=0.95, edgecolor=C.FIG_LEGEND_EDGE_COLOR,
+                   borderaxespad=0.3, handlelength=1.2, handletextpad=0.5, columnspacing=1.0)
+    return fig
 
 
 def _agreement_rgb(agree, included) -> np.ndarray:
@@ -154,22 +179,22 @@ def _agreement_rgb(agree, included) -> np.ndarray:
     return rgb
 
 
-def _fig4_image(ax, agree, included, acc: float) -> None:
+def _fig4_image(ax, agree, included, acc: float, s) -> None:
     n_agree, n_inc = int(agree.sum()), int(included.sum())
     pct = n_agree / n_inc * 100 if n_inc else 0.0
     ax.imshow(_agreement_rgb(agree, included), interpolation="nearest")
     ax.set_axis_off()
     ax.text(0.98, 0.98, f"{C.FIG4_ANNOTATION}\n{acc * 100:.1f}%", transform=ax.transAxes, ha="right",
-            va="top", fontsize=TITLE_PT, fontweight="bold",
+            va="top", fontsize=s.title_pt, fontweight="bold",
             bbox={"boxstyle": "round", "facecolor": C.FIG_BOX_COLOR, "alpha": 0.9})
     ax.legend(handles=[Patch(facecolor=C.AGREE_COLOR, label=f"Agree ({n_agree:,} px, {pct:.1f}%)"),
                        Patch(facecolor=C.DISAGREE_COLOR,
                              label=f"Disagree ({n_inc - n_agree:,} px, {100 - pct:.1f}%)"),
                        Patch(facecolor=C.EXCLUDED_COLOR, label=C.FIG4_EXCLUDED_LABEL)],
-              loc="lower left", fontsize=LEGEND_PT)
+              loc="lower left", fontsize=s.legend_pt)
 
 
-def _fig4_bars(ax, k, agree, included, mapping) -> None:
+def _fig4_bars(ax, k, agree, included, mapping, s) -> None:
     rows = []
     for lbl, info in mapping.items():
         sel = included & (k == lbl)
@@ -183,47 +208,56 @@ def _fig4_bars(ax, k, agree, included, mapping) -> None:
     ax.barh(y, ag, height=0.65, color=C.AGREE_COLOR)
     ax.barh(y, tot - ag, left=ag, height=0.65, color=C.DISAGREE_COLOR)
     for yi, (_, a, n) in zip(y, rows):
-        ax.text(n * 1.02, yi, f"{a / n * 100:.0f}%", va="center", fontsize=6, color=C.FIG_LABEL_GREY)
+        ax.text(n * 1.02, yi, f"{a / n * 100:.0f}%", va="center", fontsize=s.fig4_bar_label_pt,
+                color=C.FIG_LABEL_GREY)
     ax.set_yticks(y, [r[0] for r in rows])
     ax.invert_yaxis()
     ax.set_xlim(0, (tot.max() if len(tot) else 1) * 1.18)
     ax.ticklabel_format(axis="x", style="sci", scilimits=(0, 0))
-    ax.set_title(C.FIG4_TITLE_B, fontsize=TITLE_PT, fontweight="bold", loc="left")
+    ax.set_title(C.FIG4_TITLE_B, fontsize=s.title_pt, fontweight="bold", loc="left")
 
 
-def _fig4(k, t, mapping, ek, et, acc: float, path: Path) -> None:
-    h, w = k.shape
-    agree, included = T.agreement_masks(k, t, mapping, ek, et)
-    img_w = FIG_W * FIG4_IMG_FRAC
-    fig = plt.figure(figsize=(FIG_W, img_w * h / w + FIG4_EXTRA_H))
-    gs = fig.add_gridspec(1, 2, width_ratios=[2.5, 1], wspace=0.08, left=0.01, right=0.98,
-                          top=0.95, bottom=0.06)
-    _fig4_image(fig.add_subplot(gs[0]), agree, included, acc)
-    _fig4_bars(fig.add_subplot(gs[1]), k, agree, included, mapping)
-    _save(fig, path)
+def figure_agreement_map(result: Result, **style):
+    """Fig 4 as a Figure; style overrides any key of STYLE."""
+    s = render.style(STYLE, style)
+    k = result.k
+    with plt.rc_context(_rc(s)):
+        h, w = k.shape
+        img_w = s.fig_w * s.fig4_img_frac
+        fig = plt.figure(figsize=(s.fig_w, img_w * h / w + s.fig4_extra_h))
+        gs = fig.add_gridspec(1, 2, width_ratios=[2.5, 1], wspace=0.08, left=0.01, right=0.98,
+                              top=0.95, bottom=0.06)
+        _fig4_image(fig.add_subplot(gs[0]), result.agree, result.included, result.accuracy, s)
+        _fig4_bars(fig.add_subplot(gs[1]), k, result.agree, result.included, result.mapping, s)
+    return fig
 
 
-def _fig5(k, t, run: Run, win, path: Path) -> None:
-    x0, y0, size, _ = win
-    ks, ts = k[y0:y0 + size, x0:x0 + size], t[y0:y0 + size, x0:x0 + size]
-    kimg = np.empty(ks.shape + (3,), float)
-    timg = np.empty(ts.shape + (3,), float)
-    kimg[:] = timg[:] = C.FIG5_NON_PYX
-    kimg[ks == run.phase(C.FIG5_KARAK_HIGH_KEY)] = C.FIG5_HIGH_CA
-    kimg[ks == run.phase(C.FIG5_KARAK_LOW_KEY)] = C.FIG5_LOW_CA
-    timg[ts == C.FIG5_TIMA_HIGH] = C.FIG5_HIGH_CA
-    timg[ts == C.FIG5_TIMA_LOW] = C.FIG5_LOW_CA
-    panel_w = (FIG_W - FIG5_GAP) / 2
-    fig, axes = plt.subplots(1, 2, figsize=(FIG_W, panel_w + FIG5_EXTRA_H), gridspec_kw={"wspace": 0.03})
-    for ax, img, title in zip(axes, (kimg, timg), (C.FIG5_TITLE_A, C.FIG5_TITLE_B)):
-        ax.imshow(img, interpolation="nearest")
-        ax.set_axis_off()
-        ax.set_title(title, fontsize=TITLE_PT, fontweight="bold", loc="left")
-    cols = (C.FIG5_HIGH_CA, C.FIG5_LOW_CA, C.FIG5_NON_PYX)
-    fig.legend(handles=[Patch(facecolor=c, edgecolor=C.FIG_LEGEND_EDGE_COLOR, label=lab)
-                        for c, lab in zip(cols, C.FIG5_LEGEND_LABELS)],
-               loc="lower center", ncol=3, fontsize=7.5)
-    _save(fig, path)
+def figure_pyroxene_window(result: Result, **style):
+    """Fig 5 as a Figure; style overrides any key of STYLE."""
+    s = render.style(STYLE, style)
+    x0, y0, size, _ = result.window
+    k, t = result.k, result.t
+    with plt.rc_context(_rc(s)):
+        ks, ts = k[y0:y0 + size, x0:x0 + size], t[y0:y0 + size, x0:x0 + size]
+        kimg = np.empty(ks.shape + (3,), float)
+        timg = np.empty(ts.shape + (3,), float)
+        kimg[:] = timg[:] = C.FIG5_NON_PYX
+        kimg[ks == result.high_label] = C.FIG5_HIGH_CA
+        kimg[ks == result.low_label] = C.FIG5_LOW_CA
+        timg[ts == C.FIG5_TIMA_HIGH] = C.FIG5_HIGH_CA
+        timg[ts == C.FIG5_TIMA_LOW] = C.FIG5_LOW_CA
+        panel_w = (s.fig_w - s.fig5_gap) / 2
+        fig, axes = plt.subplots(1, 2, figsize=(s.fig_w, panel_w + s.fig5_extra_h),
+                                 gridspec_kw={"wspace": 0.03})
+        for ax, img, title in zip(axes, (kimg, timg), (C.FIG5_TITLE_A, C.FIG5_TITLE_B)):
+            ax.imshow(img, interpolation="nearest")
+            ax.set_axis_off()
+            ax.set_title(title, fontsize=s.title_pt, fontweight="bold", loc="left")
+        cols = (C.FIG5_HIGH_CA, C.FIG5_LOW_CA, C.FIG5_NON_PYX)
+        fig.legend(handles=[Patch(facecolor=c, edgecolor=C.FIG_LEGEND_EDGE_COLOR, label=lab)
+                            for c, lab in zip(cols, C.FIG5_LEGEND_LABELS)],
+                   loc="lower center", ncol=s.fig5_legend_ncol, fontsize=s.fig5_legend_pt)
+    return fig
 
 
 def _metrics(run: Run, k, t, mode: str):
@@ -246,20 +280,20 @@ def _summary(conf, table, r, p) -> dict:
     }
 
 
-def _write_confusion(path: Path, run: Run, conf, mapping) -> None:
+def _write_confusion(path: Path, keys: dict[int, str], conf, mapping) -> None:
     with open(path, "w", newline="") as fh:
         w = csv.writer(fh)
         names = [C.TIMA_NAMES.get(i, f"TIMA {i}") for i in conf.tima_ids]
         w.writerow(["pipeline", *names])
         for lbl, row in zip(conf.pipeline_ids, conf.cm):
-            key = mapping.get(lbl, {}).get("key", run.keys.get(lbl, f"label_{lbl}"))
+            key = mapping.get(lbl, {}).get("key", keys.get(lbl, f"label_{lbl}"))
             w.writerow([key, *[int(v) for v in row]])
 
 
-def write_table3(path: Path, run: Run) -> None:
+def write_table3(path: Path, keys: dict[int, str]) -> None:
     lines = [r"\begin{tabular}{lll}", r"\toprule", r"Pipeline phase & TIMA phase & Note \\", r"\midrule"]
     for key, tima_name, note in C.TABLE3_ROWS:
-        if run.has(key):
+        if key in keys.values():
             lines.append(f"{_tex_escape(C.DISPLAY_NAMES.get(key, key))} & {_tex_escape(tima_name)} "
                          f"& {_tex_escape(note)} \\\\")
     lines += [r"\bottomrule", r"\end{tabular}", ""]
@@ -293,12 +327,10 @@ def _rare(kc, tc, run: Run) -> tuple[dict, dict]:
     return full, top
 
 
-def run(run: Run, out: Path, data: DataPaths, dx: int = C.TIMA_DX, dy: int = C.TIMA_DY) -> dict:
+def analyze(run: Run, data: DataPaths, dx: int = C.TIMA_DX, dy: int = C.TIMA_DY) -> Result:
+    """Align the pipeline labels to the TIMA raster at (dx, dy) and compare them."""
     if data.tima_png is None:
         raise MissingInput("no TIMA raster under data/tima")
-    figs, tabs = Path(out) / "figures", Path(out) / "tables"
-    figs.mkdir(parents=True, exist_ok=True)
-    tabs.mkdir(parents=True, exist_ok=True)
     try:
         k, t, info = T.align(run.labels_1x, T.decode_tima(data.tima_png), dx, dy)
     except ValueError as e:
@@ -308,18 +340,37 @@ def run(run: Run, out: Path, data: DataPaths, dx: int = C.TIMA_DX, dy: int = C.T
     cb = _metrics(run, kc, tc, "combined")
     full_rare, rare = _rare(kc, tc, run)
     win = fig5_window(k, t, run)
-    print(f"tima: fig5 window x0={win[0]} y0={win[1]} size={win[2]}")
-    with plt.rc_context(RC):
-        _fig3(k, t, sp[0], figs / "fig3_phase_comparison")
-        _fig4(k, t, sp[0], sp[1], sp[2], sp[3].overall_accuracy, figs / "fig4_agreement_map")
-        _fig5(k, t, run, win, figs / "fig5_pyroxene_tima")
+    agree, included = T.agreement_masks(k, t, sp[0], sp[1], sp[2])
     summaries = {"split": _summary(sp[3], sp[4], sp[5], sp[6]),
                  "combined": _summary(cb[3], cb[4], cb[5], cb[6])}
-    write_table3(tabs / "table3_correspondence.tex", run)
-    write_table4(tabs, summaries["split"]["per_phase"])
-    _write_confusion(tabs / "tima_confusion_split.csv", run, sp[3], sp[0])
-    _write_confusion(tabs / "tima_confusion_combined.csv", run, cb[3], cb[0])
-    (tabs / "tima_rare_phases.json").write_text(json.dumps(full_rare, indent=2))
-    return {"alignment": {"dx": info["dx"], "dy": info["dy"], "shape_hw": list(info["shape_hw"])},
-            **summaries, "rare": rare,
-            "fig5_window": {"x0": win[0], "y0": win[1], "size": win[2], "n_both_pyroxene": win[3]}}
+    numbers = {"alignment": {"dx": info["dx"], "dy": info["dy"], "shape_hw": list(info["shape_hw"])},
+               **summaries, "rare": rare,
+               "fig5_window": {"x0": win[0], "y0": win[1], "size": win[2], "n_both_pyroxene": win[3]}}
+    return Result(numbers=numbers, k=k, t=t, mapping=sp[0], agree=agree, included=included,
+                  accuracy=sp[3].overall_accuracy, window=win,
+                  high_label=run.phase(C.FIG5_KARAK_HIGH_KEY), low_label=run.phase(C.FIG5_KARAK_LOW_KEY),
+                  keys=dict(run.keys), conf_split=sp[3], conf_combined=cb[3], mapping_combined=cb[0],
+                  rare_full=full_rare)
+
+
+def run(run: Run, out: Path, data: DataPaths, dx: int = C.TIMA_DX, dy: int = C.TIMA_DY) -> dict:
+    result = analyze(run, data, dx, dy)
+    figs, tabs = Path(out) / "figures", Path(out) / "tables"
+    figs.mkdir(parents=True, exist_ok=True)
+    tabs.mkdir(parents=True, exist_ok=True)
+    win = result.window
+    print(f"tima: fig5 window x0={win[0]} y0={win[1]} size={win[2]}")
+    for fn, stem in ((figure_phase_comparison, "fig3_phase_comparison"),
+                     (figure_agreement_map, "fig4_agreement_map"),
+                     (figure_pyroxene_window, "fig5_pyroxene_tima")):
+        fig = fn(result)
+        with plt.rc_context(RC):
+            render.save(fig, figs / stem, **SAVE_KW)
+    nums = result.numbers
+    write_table3(tabs / "table3_correspondence.tex", result.keys)
+    write_table4(tabs, nums["split"]["per_phase"])
+    _write_confusion(tabs / "tima_confusion_split.csv", result.keys, result.conf_split, result.mapping)
+    _write_confusion(tabs / "tima_confusion_combined.csv", result.keys, result.conf_combined,
+                     result.mapping_combined)
+    (tabs / "tima_rare_phases.json").write_text(json.dumps(result.rare_full, indent=2))
+    return nums
