@@ -14,6 +14,7 @@ from matplotlib import colormaps
 from PIL import Image
 
 from . import constants as C
+from .io import resolve_min_tile_pixels
 
 H2, W2 = 64, 48
 RATIO = 2
@@ -136,7 +137,7 @@ def _write_tiled(c: h5py.Group, flow: dict, pre: np.ndarray, rows: np.ndarray, c
     from karak.clustering.tiling import compute_tile_grid
 
     params = {n["id"]: n["params"] for n in flow["nodes"]}["hdb"]
-    min_px = params["min_tile_pixels"] or 2 * params["min_cluster_size"]    # 0 means None in the flow
+    min_px = resolve_min_tile_pixels(params)
     idx = np.stack([rows, cols], 1).astype(np.int32)
     grid = compute_tile_grid(idx, (H2, W2), params["tile_size"], min_px, log=False)
     pre_labels = pre[rows, cols]

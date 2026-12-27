@@ -277,3 +277,20 @@ def load_bse_1x(eds_dir: Path, header_trim_px: int) -> np.ndarray:
     Image.MAX_IMAGE_PIXELS = None
     arr = np.asarray(Image.open(find_png(eds_dir, "SEM")).convert("L"), dtype=np.float32) / 255.0
     return arr[header_trim_px:, :]
+
+
+def resolve_min_tile_pixels(hdb_params: dict) -> int:
+    """The tile-size floor karak uses for the ``hdb`` node params.
+
+    A flow stores None as 0. The rule itself stays in karak.
+    """
+    from karak.core_params import HDBSCANConfig, TiledConfig
+    from karak.clustering.tiling import resolve_min_tile_pixels as karak_resolve
+
+    p = hdb_params
+    tiled = TiledConfig(tile_size=p["tile_size"], merge_threshold=p["merge_threshold"],
+                        min_tile_pixels=p["min_tile_pixels"] or None,
+                        min_clusters_per_tile=p["min_clusters_per_tile"], accumulate=p["accumulate"])
+    hdb = HDBSCANConfig(min_cluster_size=p["min_cluster_size"], min_samples=p["min_samples"] or None,
+                        subsample_n=p["subsample_n"] or None, random_state=p["random_state"])
+    return karak_resolve(tiled, hdb)
