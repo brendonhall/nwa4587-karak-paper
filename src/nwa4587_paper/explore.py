@@ -499,3 +499,135 @@ def rerun_split(run: Run, node_id: str, window: Window | str, **params) -> tuple
         child = int(rec["new_labels"][0])
         new[rr[flat == new_label], cc[flat == new_label]] = child
     return stored, new
+
+
+# ----- maps, scree, loadings and the phase map -----
+MAPS_STYLE: dict[str, object] = {"panel_w": 4.0, "panel_h": 4.0, "cols": 3, "cmap": "viridis", "max_px": 1500,
+                                 "colorbar": True, "title_pt": 8, "tick_pt": 6}
+SCREE_STYLE: dict[str, object] = {"fig_w": 5.0, "fig_h": 3.0, "bar_color": "0.55", "used_color": "0.25",
+                                  "line_color": "crimson", "title_pt": 8, "tick_pt": 6}
+LOADINGS_STYLE: dict[str, object] = {"fig_w": 6.5, "row_h": 0.35, "cmap": "coolwarm", "title_pt": 8,
+                                     "tick_pt": 6}
+PHASE_MAP_STYLE: dict[str, object] = {"fig_w": 6.5, "max_px": 1500, "legend_pt": 6, "legend_ncol": 1,
+                                      "title_pt": 8, "tick_pt": 6}
+
+
+def _thin(img: np.ndarray, max_px: int) -> tuple[np.ndarray, int]:
+    """Every n-th row and column so that no side exceeds max_px; n is returned too."""
+    step = max(1, -(-max(img.shape[:2]) // int(max_px)))
+    return img[::step, ::step], step
+
+
+def show_maps(maps: dict[str, np.ndarray], window: Window | str | None = None, **style) -> Figure:
+    """One panel per 2-D map (BSE, a mask, a score or probability map), cropped and thinned.
+
+    A string window needs the working (2x) image size, so it applies to maps of that size.
+    Colour limits are the 1st and 99th percentile of each thinned panel; a bool map is drawn 0 to 1.
+    """
+    s = render.style(MAPS_STYLE, style)
+    n = len(maps)
+    cols = min(int(s.cols), n)
+    rows = -(-n // cols)
+    fig, axes = plt.subplots(rows, cols, figsize=(s.panel_w * cols, s.panel_h * rows), squeeze=False)
+    items = list(maps.items())
+    for i, ax in enumerate(axes.ravel()):
+        if i >= n:
+            ax.axis("off")
+            continue
+        title, img = items[i]
+        rs, cs = _clip(img.shape[:2], window)
+        view, step = _thin(np.asarray(img)[rs, cs], int(s.max_px))
+        if view.dtype == bool:
+            lo, hi, view = 0.0, 1.0, view.astype(np.float32)
+        else:
+            lo, hi = (np.nanpercentile(view, [1, 99]) if np.isfinite(view).any() else (0.0, 1.0))
+        im = ax.imshow(view, cmap=s.cmap, vmin=lo, vmax=hi, interpolation="nearest",
+                       extent=(cs.start, cs.stop, rs.stop, rs.start))
+        ax.set_title(title, fontsize=s.title_pt)
+        _ticks(ax, s.tick_pt)
+        if s.colorbar:
+            fig.colorbar(im, ax=ax, fraction=0.046).ax.tick_params(labelsize=s.tick_pt)
+    fig.tight_layout()
+    return fig
+
+
+def show_scree(pca: PCAResult, **style) -> Figure:
+    """Explained variance per component and its running sum; darker bars are the components used."""
+    s = render.style(SCREE_STYLE, style)
+    v = pca.variance_ratio
+    x = np.arange(1, v.size + 1)
+    fig, ax = plt.subplots(figsize=(s.fig_w, s.fig_h))
+    ax.bar(x, v, color=[s.used_color if i < pca.n_used else s.bar_color for i in range(v.size)])
+    ax.plot(x, np.cumsum(v), color=s.line_color, marker="o", markersize=2, linewidth=1)
+    ax.axvline(pca.n_used + 0.5, color=s.line_color, linestyle="--", linewidth=0.8)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    ax.set_xlabel("component", fontsize=s.tick_pt)
+    ax.set_ylabel("explained variance ratio", fontsize=s.tick_pt)
+    ax.set_title(f"first {pca.n_used} components used ({100 * np.sum(v[:pca.n_used]):.1f}% of the variance)",
+                 fontsize=s.title_pt)
+    _ticks(ax, s.tick_pt)
+    fig.tight_layout()
+    return fig
+
+
+def show_loadings(pca: PCAResult, **style) -> Figure:
+    """Loadings of the components used: one row per component, one column per element."""
+    s = render.style(LOADINGS_STYLE, style)
+    load = pca.loadings[:pca.n_used]
+    lim = float(np.max(np.abs(load))) or 1.0
+    fig, ax = plt.subplots(figsize=(s.fig_w, 1.2 + s.row_h * pca.n_used))
+    im = ax.imshow(load, cmap=s.cmap, vmin=-lim, vmax=lim, aspect="auto", interpolation="nearest")
+    ax.set_xticks(range(len(pca.elements)))
+    ax.set_xticklabels(pca.elements, rotation=90)
+    ax.set_yticks(range(pca.n_used))
+    ax.set_yticklabels([f"PC{i + 1}" for i in range(pca.n_used)])
+    ax.set_title("PCA loadings", fontsize=s.title_pt)
+    _ticks(ax, s.tick_pt)
+    fig.colorbar(im, ax=ax, fraction=0.046).ax.tick_params(labelsize=s.tick_pt)
+    fig.tight_layout()
+    return fig
+
+
+def show_phase_map(run: Run, window: Window | str | None = None, scale: str = "2x", **style) -> Figure:
+    """The named phase map in the canonical palette with a legend of the phases in view.
+
+    scale "2x" draws the cleaned working labels; "1x" draws `Run.labels_1x` (the hires pyroxene
+    labels on top, epoxy as unassigned). The window is in working (2x) pixels either way.
+    """
+    from matplotlib.patches import Patch
+
+    from .io import phase_key
+
+    s = render.style(PHASE_MAP_STYLE, style)
+    rs, cs = crop(run, window)
+    if scale == "2x":
+        labels, keys = run.labels[rs, cs], dict(run.keys)
+    elif scale == "1x":
+        r = run.geometry.ratio
+        full = run.labels_1x
+        rs1 = slice(rs.start * r, min(rs.stop * r, full.shape[0]))
+        cs1 = slice(cs.start * r, min(cs.stop * r, full.shape[1]))
+        labels = full[rs1, cs1]
+        keys = {**run.keys, **{k: phase_key(v) for k, v in run.hires_names.items()}}
+        rs, cs = rs1, cs1
+    else:
+        raise ValueError(f"unknown scale '{scale}'; use 2x or 1x")
+    view, _ = _thin(labels, int(s.max_px))
+    n = np.bincount(labels.ravel().astype(np.int64) + 1)     # legend from every pixel, not the thinned view
+    order = [int(v) - 1 for v in sorted(np.flatnonzero(n), key=lambda v: (-n[v], v))]
+    fig, ax = plt.subplots(figsize=(s.fig_w, s.fig_w * labels.shape[0] / labels.shape[1]))
+    ax.imshow(render.colorize(view, keys), interpolation="nearest", extent=(cs.start, cs.stop, rs.stop, rs.start))
+    handles = []
+    for lab in order:
+        if lab == -1:
+            handles.append(Patch(facecolor=to_rgb(C.UNASSIGNED_COLOR), edgecolor="0.5", label="unassigned"))
+            continue
+        key = keys.get(lab, str(lab))
+        handles.append(Patch(facecolor=to_rgb(C.PALETTE.get(key, C.PALETTE_FALLBACK_COLOR)),
+                             label=C.DISPLAY_NAMES.get(key, key)))
+    ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=s.legend_pt,
+              ncol=int(s.legend_ncol), frameon=False)
+    ax.set_title(f"phase map ({scale})", fontsize=s.title_pt)
+    _ticks(ax, s.tick_pt)
+    fig.tight_layout()
+    return fig

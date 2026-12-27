@@ -212,3 +212,43 @@ def test_rerun_split_rejects_other_nodes_and_keys(run):
         explore.rerun_split(run, gmm, (0, 0, 64, 64))
     with pytest.raises(TypeError):
         explore.rerun_split(run, _threshold_node(run), (0, 0, 8, 8), ruel="Y > 1")
+
+
+# ----- maps, scree, loadings and the phase map (notebooks 01, 03, 04 and 06) -----
+def test_show_maps_one_panel_per_map_thinned_and_cropped(run):
+    fig = explore.show_maps({"BSE": run.bse, "mask": run.mask, "prob": run.probabilities}, max_px=16)
+    panels = [ax for ax in fig.axes if ax.images]
+    assert [ax.get_title() for ax in panels] == ["BSE", "mask", "prob"]
+    h, w = run.mask.shape
+    assert max(panels[0].images[0].get_array().shape) <= 16
+    fig = explore.show_maps({"BSE": run.bse}, window=(0, 0, 10, 12))
+    assert fig.axes[0].images[0].get_array().shape == (10, 12)
+    plt.close("all")
+    with pytest.raises(TypeError, match="valid keys"):
+        explore.show_maps({"BSE": run.bse}, colour="red")
+
+
+def test_show_scree_marks_the_components_used(run):
+    pca = explore.pca_scores(run)
+    fig = explore.show_scree(pca)
+    ax = fig.axes[0]
+    assert len(ax.patches) == len(pca.variance_ratio)
+    assert f"{pca.n_used}" in ax.get_title()
+    fig = explore.show_loadings(pca)
+    img = fig.axes[0].images[0].get_array()
+    assert img.shape == (pca.n_used, len(pca.elements))
+    assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == pca.elements
+    plt.close("all")
+
+
+def test_show_phase_map_legend_lists_the_phases_in_view(run):
+    fig = explore.show_phase_map(run)
+    labels = [t.get_text() for t in fig.axes[0].get_legend().get_texts()]
+    present = [k for lab, k in run.keys.items() if run.counts.get(lab, 0) > 0]
+    assert sorted(set(labels) - {"unassigned"}) == sorted(C.DISPLAY_NAMES.get(k, k) for k in present)
+    fig = explore.show_phase_map(run, window=(0, 0, 8, 8), scale="1x")
+    r = run.geometry.ratio
+    assert fig.axes[0].images[0].get_array().shape[:2] == (8 * r, 8 * r)
+    plt.close("all")
+    with pytest.raises(ValueError, match="scale"):
+        explore.show_phase_map(run, scale="3x")
