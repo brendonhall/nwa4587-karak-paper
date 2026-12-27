@@ -44,7 +44,6 @@ N.register({
 RC = {"font.family": "sans-serif", "font.size": 8.5, "pdf.fonttype": 42}
 STYLE: dict[str, object] = {
     "fig_w": 6.69,                  # inches, all three figures
-    "font_pt": RC["font.size"],     # base font size (rc font.size)
     "title_pt": 9, "legend_pt": 7,
     "fig3_panel_w": 3.15, "fig3_legend_h": 0.85, "fig3_margin_h": 0.35,   # inches
     "fig3_legend_ncol": 3,
@@ -54,6 +53,7 @@ STYLE: dict[str, object] = {
     "fig5_legend_pt": 7.5, "fig5_legend_ncol": 3,
 }
 SAVE_KW: dict = {"bbox_inches": "tight"}
+SAVE_RC: dict = RC                  # rc params while saving: the same RC the figures are drawn under
 
 
 @dataclass(frozen=True, eq=False)
@@ -73,10 +73,6 @@ class Result:
     conf_combined: object
     mapping_combined: dict
     rare_full: dict                 # tima_rare_phases.json
-
-
-def _rc(s) -> dict:
-    return {**RC, "font.size": s.font_pt}
 
 
 def _pyx(k, run: Run, t) -> tuple[np.ndarray, np.ndarray]:
@@ -102,16 +98,22 @@ def find_densest_window(k, t, run: Run, size: int, stride: int) -> tuple[int, in
     return best[1], best[2], best[0]
 
 
-def fig5_window(k, t, run: Run) -> tuple[int, int, int, int]:
+def fig5_window(k, t, run: Run, window: tuple[int, int, int] | None = None) -> tuple[int, int, int, int]:
+    """Fig 5 window x0, y0, size, n_both_pyroxene. window (x0, y0, size) overrides the frozen
+    position or the search; it is clipped to the map like the frozen position."""
     h, w = k.shape
-    size = min(C.FIG5_WINDOW_SIZE, h, w)
-    if C.FIG5_WINDOW_XY is not None:
-        x0 = int(np.clip(C.FIG5_WINDOW_XY[0], 0, w - size))
-        y0 = int(np.clip(C.FIG5_WINDOW_XY[1], 0, h - size))
+    xy = C.FIG5_WINDOW_XY if window is None else window[:2]
+    size = min(C.FIG5_WINDOW_SIZE if window is None else window[2], h, w)
+    if xy is not None:
+        x0 = int(np.clip(xy[0], 0, w - size))
+        y0 = int(np.clip(xy[1], 0, h - size))
     else:
         x0, y0, _ = find_densest_window(k, t, run, size, C.FIG5_WINDOW_STRIDE)
     kp, tp = _pyx(k[y0:y0 + size, x0:x0 + size], run, t[y0:y0 + size, x0:x0 + size])
     return x0, y0, size, int((kp & tp).sum())
+
+
+_fig5_window = fig5_window          # analyze() takes a keyword of the same name
 
 
 def _key_colors() -> dict[str, tuple]:
@@ -154,7 +156,7 @@ def figure_phase_comparison(result: Result, **style):
     """Fig 3 as a Figure; style overrides any key of STYLE."""
     s = render.style(STYLE, style)
     k, t, mapping = result.k, result.t, result.mapping
-    with plt.rc_context(_rc(s)):
+    with plt.rc_context(RC):
         h, w = k.shape
         ka, ta, colors = _fig3_images(k, t, mapping)
         panel_h = s.fig3_panel_w * h / w
@@ -221,7 +223,7 @@ def figure_agreement_map(result: Result, **style):
     """Fig 4 as a Figure; style overrides any key of STYLE."""
     s = render.style(STYLE, style)
     k = result.k
-    with plt.rc_context(_rc(s)):
+    with plt.rc_context(RC):
         h, w = k.shape
         img_w = s.fig_w * s.fig4_img_frac
         fig = plt.figure(figsize=(s.fig_w, img_w * h / w + s.fig4_extra_h))
@@ -237,7 +239,7 @@ def figure_pyroxene_window(result: Result, **style):
     s = render.style(STYLE, style)
     x0, y0, size, _ = result.window
     k, t = result.k, result.t
-    with plt.rc_context(_rc(s)):
+    with plt.rc_context(RC):
         ks, ts = k[y0:y0 + size, x0:x0 + size], t[y0:y0 + size, x0:x0 + size]
         kimg = np.empty(ks.shape + (3,), float)
         timg = np.empty(ts.shape + (3,), float)
@@ -327,8 +329,10 @@ def _rare(kc, tc, run: Run) -> tuple[dict, dict]:
     return full, top
 
 
-def analyze(run: Run, data: DataPaths, dx: int = C.TIMA_DX, dy: int = C.TIMA_DY) -> Result:
-    """Align the pipeline labels to the TIMA raster at (dx, dy) and compare them."""
+def analyze(run: Run, data: DataPaths, dx: int = C.TIMA_DX, dy: int = C.TIMA_DY, *,
+            fig5_window: tuple[int, int, int] | None = None) -> Result:
+    """Align the pipeline labels to the TIMA raster at (dx, dy) and compare them.
+    fig5_window (x0, y0, size) replaces the Fig 5 window; None keeps today's choice."""
     if data.tima_png is None:
         raise MissingInput("no TIMA raster under data/tima")
     try:
@@ -339,7 +343,7 @@ def analyze(run: Run, data: DataPaths, dx: int = C.TIMA_DX, dy: int = C.TIMA_DY)
     kc, tc = T.combine_pyroxene(run.phase, k, t)
     cb = _metrics(run, kc, tc, "combined")
     full_rare, rare = _rare(kc, tc, run)
-    win = fig5_window(k, t, run)
+    win = _fig5_window(k, t, run, fig5_window)
     agree, included = T.agreement_masks(k, t, sp[0], sp[1], sp[2])
     summaries = {"split": _summary(sp[3], sp[4], sp[5], sp[6]),
                  "combined": _summary(cb[3], cb[4], cb[5], cb[6])}
@@ -363,9 +367,7 @@ def run(run: Run, out: Path, data: DataPaths, dx: int = C.TIMA_DX, dy: int = C.T
     for fn, stem in ((figure_phase_comparison, "fig3_phase_comparison"),
                      (figure_agreement_map, "fig4_agreement_map"),
                      (figure_pyroxene_window, "fig5_pyroxene_tima")):
-        fig = fn(result)
-        with plt.rc_context(RC):
-            render.save(fig, figs / stem, **SAVE_KW)
+        render.save(fn(result), figs / stem, rc=SAVE_RC, **SAVE_KW)
     nums = result.numbers
     write_table3(tabs / "table3_correspondence.tex", result.keys)
     write_table4(tabs, nums["split"]["per_phase"])

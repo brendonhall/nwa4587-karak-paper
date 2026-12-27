@@ -37,6 +37,7 @@ STYLE: dict[str, object] = {
     "xlabel_rotation": 50,
 }
 SAVE_KW: dict = {"bbox_inches": "tight", "pad_inches": 0.04}
+SAVE_RC: dict = {}                  # rc params while saving; this figure needs none
 
 
 @dataclass(frozen=True, eq=False)
@@ -139,5 +140,5 @@ def run(run: Run, out: Path, data: DataPaths) -> dict:
     d = Path(out) / "figures"
     d.mkdir(parents=True, exist_ok=True)
     result = analyze(run, data)
-    render.save(figure_fingerprints(result), d / "fig2_fingerprints", **SAVE_KW)
+    render.save(figure_fingerprints(result), d / "fig2_fingerprints", rc=SAVE_RC, **SAVE_KW)
     return result.numbers

@@ -84,3 +84,17 @@ def test_figure_follows_the_source(diagonal_h5, tmp_path, monkeypatch, request):
     assert abs(max(mean_line.get_ydata()) - 1.15 * max(bars)) < 1e-9
     box = [t for t in rose.texts if "R̄" in t.get_text()][0]
     assert box.get_position() == (0.02, 0.02) and box.get_va() == "bottom"
+
+
+def test_window_changes_the_figure(diagonal_h5, tmp_path):
+    from nwa4587_paper import render
+
+    settings = dataclasses.replace(C.LAMELLAE, min_analysis_px=500)
+    hashes = []
+    with Run.open(diagonal_h5) as run:
+        for i, window in enumerate((lamellae.WINDOW_2X_PX, 20)):
+            result = lamellae.analyze(run, DataPaths(), settings=settings, window=window)
+            render.save(lamellae.figure_lamellae(result), tmp_path / f"f{i}", rc=lamellae.SAVE_RC,
+                        **lamellae.SAVE_KW)
+            hashes.append(render.pixel_hash(tmp_path / f"f{i}.png"))
+    assert hashes[0] != hashes[1]

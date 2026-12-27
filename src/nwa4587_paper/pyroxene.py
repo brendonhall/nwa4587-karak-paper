@@ -53,6 +53,7 @@ STYLE: dict[str, object] = {
     "title_pt": 8, "panel_label_pt": 9, "tick_pt": 6, "label_pt": 7,
 }
 SAVE_KW: dict = {"bbox_inches": "tight"}
+SAVE_RC: dict = {}                  # rc params while saving; this figure needs none
 
 
 @dataclass(frozen=True, eq=False)
@@ -106,10 +107,11 @@ def load_1x(run: Run, data: DataPaths) -> dict:
     return out
 
 
-def _crops(run: Run, d: dict) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
-    """(1x crop, 2x crop): the fixed window clipped to the map, else the pyroxene bounding box."""
+def _crops(run: Run, d: dict, crop_1x: tuple[int, int, int, int] = C.FIG7_CROP_1X,
+           ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
+    """(1x crop, 2x crop): crop_1x clipped to the map, else the pyroxene bounding box."""
     h, w = d["labels"].shape
-    r0, r1, c0, c1 = C.FIG7_CROP_1X
+    r0, r1, c0, c1 = crop_1x
     r0, r1, c0, c1 = min(r0, h), min(r1, h), min(c0, w), min(c1, w)
     if r1 <= r0 or c1 <= c0:
         rows, cols = np.nonzero(d["aug_mask"] | d["pig_mask"])
@@ -198,11 +200,13 @@ def figure_refinement(result: Result, **style):
     return fig
 
 
-def analyze(run: Run, data: DataPaths) -> Result:
+def analyze(run: Run, data: DataPaths, *, crops: tuple[int, int, int, int] | None = None) -> Result:
+    """crops: the 1x window (r0, r1, c0, c1) of panels (a) and (b); the 2x window follows from it.
+    None keeps today's window (C.FIG7_CROP_1X, else the pyroxene bounding box)."""
     require(data.eds_dir, "elemental PNG directory", "data --from PATH")
     d = load_1x(run, data)
     rec = run.split_record(SPLIT_NODE)
-    (r0, r1, c0, c1), (a0, a1, b0, b1) = _crops(run, d)
+    (r0, r1, c0, c1), (a0, a1, b0, b1) = _crops(run, d, C.FIG7_CROP_1X if crops is None else crops)
     labs = {HIGH_KEY: run.phase(HIGH_KEY), LOW_KEY: run.phase(LOW_KEY)}
     n2 = sum(run.counts[lab] for lab in labs.values())
     n1 = {k: int(rec["n_pixels_hires"][str(lab)]) for k, lab in labs.items()}
@@ -231,5 +235,5 @@ def run(run: Run, out: Path, data: DataPaths) -> dict:
     result = analyze(run, data)
     figs = Path(out) / "figures"
     figs.mkdir(parents=True, exist_ok=True)
-    render.save(figure_refinement(result), figs / FIG_NAME, **SAVE_KW)
+    render.save(figure_refinement(result), figs / FIG_NAME, rc=SAVE_RC, **SAVE_KW)
     return result.numbers

@@ -38,6 +38,7 @@ STYLE: dict[str, object] = {
     "legend_ncol": 5,
 }
 SAVE_KW: dict = {}
+SAVE_RC: dict = {}                  # rc params while saving; this figure needs none
 NOTE_TEXT = "colormap inversion: only for false-colour exports"
 TITLES = ("(a) Jet RGB input", "(b) Inverted scalar", "(c) Mask + denoise")
 
@@ -139,5 +140,5 @@ def run(run: Run, out: Path, data: DataPaths) -> dict:
     result = analyze(run, data)
     figs = Path(out) / "figures"
     figs.mkdir(parents=True, exist_ok=True)
-    render.save(figure_workflow(result), figs / FIG_NAME, **SAVE_KW)
+    render.save(figure_workflow(result), figs / FIG_NAME, rc=SAVE_RC, **SAVE_KW)
     return result.numbers

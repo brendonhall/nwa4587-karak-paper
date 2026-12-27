@@ -67,6 +67,7 @@ STYLE: dict[str, object] = {
     "line_width": 1.5, "dot_size": 3,       # panel (a) grain markers
 }
 SAVE_KW: dict = {"bbox_inches": "tight"}
+SAVE_RC: dict = {}                  # rc params while saving; this figure needs none
 
 
 @dataclass(frozen=True, eq=False)
@@ -88,8 +89,8 @@ def _empty(ax, s, text: str = EMPTY_NOTE) -> None:
     ax.set_yticks([])
 
 
-def _window(run: Run, recs: list[dict]) -> tuple[np.ndarray | None, list[float] | None]:
-    """The 2x BSE window around the median grain centroid, and its extent in mm."""
+def _window(run: Run, recs: list[dict], size: int) -> tuple[np.ndarray | None, list[float] | None]:
+    """The size x size 2x BSE window around the median grain centroid, and its extent in mm."""
     if not recs:
         return None, None
     f = run.geometry.factor
@@ -98,9 +99,9 @@ def _window(run: Run, recs: list[dict]) -> tuple[np.ndarray | None, list[float] 
     h, w = bse.shape
     rc = float(np.median([r["centroid_row"] for r in recs])) / f
     cc = float(np.median([r["centroid_col"] for r in recs])) / f
-    r0 = int(np.clip(rc - WINDOW_2X_PX / 2, 0, max(h - WINDOW_2X_PX, 0)))
-    c0 = int(np.clip(cc - WINDOW_2X_PX / 2, 0, max(w - WINDOW_2X_PX, 0)))
-    r1, c1 = min(h, r0 + WINDOW_2X_PX), min(w, c0 + WINDOW_2X_PX)
+    r0 = int(np.clip(rc - size / 2, 0, max(h - size, 0)))
+    c0 = int(np.clip(cc - size / 2, 0, max(w - size, 0)))
+    r1, c1 = min(h, r0 + size), min(w, c0 + size)
     mm = f * ps / 1000
     return bse[r0:r1, c0:c1].copy(), [c0 * mm, c1 * mm, r1 * mm, r0 * mm]
 
@@ -250,7 +251,9 @@ def figure_lamellae(result: Result, **style):
     return fig
 
 
-def analyze(run: Run, data: DataPaths, *, settings: C.LamellaeSettings = C.LAMELLAE) -> Result:
+def analyze(run: Run, data: DataPaths, *, settings: C.LamellaeSettings = C.LAMELLAE,
+            window: int = WINDOW_2X_PX) -> Result:
+    """window: side in 2x pixels of the panel (a) BSE window."""
     # Two benign warnings come from the ported analysis. numpy warns about a 0/0 in the
     # coherence and spacing arithmetic (the NaN is replaced by 0 by the old code), and
     # skimage warns "Only one label was provided" only when the map holds a single grain.
@@ -259,7 +262,7 @@ def analyze(run: Run, data: DataPaths, *, settings: C.LamellaeSettings = C.LAMEL
         summary, records = lamellae_core.analyze(
             run.hires_labels, run.phase(AUGITE_KEY), run.phase(PIGEONITE_KEY),
             run.geometry.pixel_size_um_1x, settings)
-    bse, extent = _window(run, records)
+    bse, extent = _window(run, records, window)
     return Result(numbers=summary, records=records, bse=bse, extent=extent,
                   pixel_size_um=run.geometry.pixel_size_um_1x)
 
@@ -275,5 +278,5 @@ def run(run: Run, out: Path, data: DataPaths, *, settings: C.LamellaeSettings = 
         wr.writeheader()
         wr.writerows(result.records)
     (tables / SUMMARY_NAME).write_text(json.dumps(N._nan_to_none(result.numbers), indent=2, sort_keys=True))
-    render.save(figure_lamellae(result), figs / FIG_NAME, **SAVE_KW)
+    render.save(figure_lamellae(result), figs / FIG_NAME, rc=SAVE_RC, **SAVE_KW)
     return result.numbers

@@ -13,6 +13,8 @@ STAGES = ("workflow", "fingerprints", "tima", "xenotime", "pyroxene", "lamellae"
 OFFSET = {"dx": synth.SYNTH_TIMA_DX, "dy": synth.SYNTH_TIMA_DY}
 # a STYLE key that changes each figure on the synthetic data, and a clearly different value
 OVERRIDE = {key: ("fig_w", 1.5) for key in figures.FIGURES}
+# an analyze() crop keyword per figure that has one, and a value unlike today's window
+CROP = {"fig5": {"fig5_window": (0, 0, 40)}, "fig6": {"pad": 5}, "fig7": {"crops": (0, 40, 0, 40)}}
 
 
 def _extra(stage: str) -> dict:
@@ -72,9 +74,10 @@ def _draw(key: str, results: dict, **style):
 
 
 def _hash(fig, stage: str, path) -> str:
-    fig.savefig(path, **figures.module(stage).SAVE_KW, dpi=300, facecolor="white")
-    plt.close(fig)
-    return render.pixel_hash(path)
+    """Save through the public path, as a notebook does, and hash the PNG."""
+    mod = figures.module(stage)
+    render.save(fig, path, rc=mod.SAVE_RC, **mod.SAVE_KW)
+    return render.pixel_hash(path.with_suffix(".png"))
 
 
 def test_figures_table():
@@ -84,6 +87,7 @@ def test_figures_table():
         assert callable(getattr(mod, spec.function))
         assert isinstance(mod.STYLE, dict) and "fig_w" in mod.STYLE
         assert "dpi" not in mod.SAVE_KW and "facecolor" not in mod.SAVE_KW
+        assert isinstance(mod.SAVE_RC, dict)
 
 
 @pytest.mark.parametrize("key", list(figures.FIGURES))
@@ -109,6 +113,24 @@ def test_override_changes_the_figure(key, results, tmp_path):
     base = _hash(_draw(key, results), spec.stage, tmp_path / "a.png")
     changed = _hash(_draw(key, results, **{name: default * factor}), spec.stage, tmp_path / "b.png")
     assert base != changed
+
+
+@pytest.mark.parametrize("key", ["fig3", "fig4", "fig5"])
+def test_tima_pdf_uses_truetype_fonts(key, results, cli_out, cli_numbers, tmp_path):
+    cli_numbers["tima"]
+    _hash(_draw(key, results), "tima", tmp_path / "f.png")
+    for pdf in (tmp_path / "f.pdf", cli_out / "figures" / f"{figures.FIGURES[key].stem}.pdf"):
+        data = pdf.read_bytes()        # matplotlib writes Type 42 fonts as Type0 / CIDFontType2
+        assert b"/Subtype /CIDFontType2" in data and b"/Type3" not in data
+
+
+@pytest.mark.parametrize("key", list(CROP))
+def test_crop_changes_the_figure(key, results, synth_h5, data, tmp_path):
+    spec = figures.FIGURES[key]
+    with Run.open(synth_h5) as run:
+        cropped = figures.module(spec.stage).analyze(run, data, **_extra(spec.stage), **CROP[key])
+    base = _hash(_draw(key, results), spec.stage, tmp_path / "a.png")
+    assert _hash(_draw(key, {spec.stage: cropped}), spec.stage, tmp_path / "b.png") != base
 
 
 def test_figure_functions_take_no_run(results):

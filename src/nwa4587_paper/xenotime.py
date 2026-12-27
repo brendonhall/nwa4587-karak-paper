@@ -45,6 +45,7 @@ STYLE: dict[str, object] = {
     "legend_max_cols": 5,
 }
 SAVE_KW: dict = {"bbox_inches": "tight"}
+SAVE_RC: dict = {}                  # rc params while saving; this figure needs none
 
 
 @dataclass(frozen=True, eq=False)
@@ -188,13 +189,14 @@ def figure_callout(result: Result, **style):
     return fig
 
 
-def analyze(run: Run, data: DataPaths) -> Result:
+def analyze(run: Run, data: DataPaths, *, pad: int = C.XENOTIME_PAD_PX_2X) -> Result:
+    """pad: 2x pixels of context around the largest xenotime component."""
     for element in (Y_ELEMENT, P_ELEMENT):
         _need(run, element)
     label = run.phase(C.XENOTIME_KEY)
     labels = run.labels
     mask = labels == label
-    info, rs, cs = region(labels, label, C.XENOTIME_PAD_PX_2X)
+    info, rs, cs = region(labels, label, pad)
     numbers = {"n_pixels_2x": int(mask.sum()), **info, "roi_2x": [rs.start, cs.start, rs.stop, cs.stop]}
     # crops are copies, so the Result does not hold the full maps
     return Result(numbers=numbers, bse=run.bse[rs, cs].copy(), labels=labels[rs, cs].copy(),
@@ -207,5 +209,5 @@ def run(run: Run, out: Path, data: DataPaths) -> dict:
     result = analyze(run, data)
     figs = Path(out) / "figures"
     figs.mkdir(parents=True, exist_ok=True)
-    render.save(figure_callout(result), figs / FIG_NAME, **SAVE_KW)
+    render.save(figure_callout(result), figs / FIG_NAME, rc=SAVE_RC, **SAVE_KW)
     return result.numbers
