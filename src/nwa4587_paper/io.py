@@ -224,6 +224,42 @@ class Run:
     def raw_channel(self, name: str) -> np.ndarray:
         return self.node(f"raw/{name}")[:].astype(np.float32)
 
+    def _need_group(self, name: str) -> None:
+        if name not in self.f:
+            raise MissingInput(f"{Path(self.f.filename).name} has no '{name}' group; "
+                               "regenerate it with `paper karak`")
+
+    def cube(self, stage: str, window=None, elements: list[str] | None = None) -> np.ndarray:
+        """(h, w, c) float32 cube of `stage` ('raw', 'denoised' or 'normalized'), read by slice.
+        window is a (row slice, col slice) pair; elements default to the stage's element order."""
+        if stage not in ("raw", "denoised", "normalized"):
+            raise ValueError(f"unknown stage '{stage}'; use raw, denoised or normalized")
+        self._need_group(stage)
+        rs, cs = window if window is not None else (slice(None), slice(None))
+        if stage == "raw":
+            order = [str(x) for x in json.loads(self.attr("raw", "element_names"))]
+            names = elements or order
+            return np.stack([self.node(f"raw/{e}")[rs, cs].astype(np.float32) for e in names], axis=2)
+        raw = self.attr(stage, "element_order")
+        order = json.loads(raw) if isinstance(raw, str) else [str(x) for x in raw]
+        names = elements or order
+        ds = self.node(f"{stage}/cube")
+        return np.stack([ds[rs, cs, order.index(e)].astype(np.float32) for e in names], axis=2)
+
+    @cached_property
+    def raw_labels(self) -> np.ndarray:
+        """Labels before the cleanup and splits: -1 for noise, -2 outside the mask."""
+        img = np.full(self.geometry.shape_2x, -2, np.int32)
+        img[self.mineral_indices[:, 0], self.mineral_indices[:, 1]] = self.node("clusters/raw_labels")[:]
+        return img
+
+    @cached_property
+    def probabilities(self) -> np.ndarray:
+        """HDBSCAN membership probability per pixel, NaN outside the mask."""
+        img = np.full(self.geometry.shape_2x, np.nan, np.float32)
+        img[self.mineral_indices[:, 0], self.mineral_indices[:, 1]] = self.node("clusters/probabilities")[:]
+        return img
+
     # ----- geometry and flow -----
     @cached_property
     def geometry(self) -> Geometry:

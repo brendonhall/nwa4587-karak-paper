@@ -91,3 +91,26 @@ def test_keys_before_adds_pre_split_parents(synth_h5):
         assert kb[2] == "Pyroxene" and kb[7] == "Apatite"
         assert all(kb[k] == v for k, v in run.keys.items())
         assert 2 not in run.keys
+
+
+def test_cube_reads_slices_and_names_missing_groups(synth_h5):
+    with Run.open(synth_h5) as run:
+        els = run.element_order
+        h, w = run.mask.shape
+        win = (slice(2, 10), slice(3, 9))
+        for stage in ("raw", "denoised", "normalized"):
+            c = run.cube(stage, win, els[:2])
+            assert c.shape == (8, 6, 2) and c.dtype == np.float32
+        full = run.cube("denoised")
+        assert full.shape == (h, w, len(els))
+        np.testing.assert_array_equal(run.cube("denoised", win, [els[1]])[:, :, 0], full[win][:, :, 1])
+        with pytest.raises(ValueError):
+            run.cube("nope")
+
+
+def test_raw_labels_and_probabilities_images(synth_h5):
+    with Run.open(synth_h5) as run:
+        assert (run.raw_labels[~run.mask] == -2).all()
+        assert (run.raw_labels[run.mask] == -1).any()
+        assert np.isnan(run.probabilities[~run.mask]).all()
+        assert np.isfinite(run.probabilities[run.mask]).all()
