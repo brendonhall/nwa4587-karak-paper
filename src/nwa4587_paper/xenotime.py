@@ -1,6 +1,7 @@
 """Fig 6: the xenotime grain on BSE, the phase map, and the Y and P intensities."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
@@ -28,11 +29,8 @@ N.register({
 
 Y_ELEMENT, P_ELEMENT = "Y", "P"
 FIG_NAME = "fig6_xenotime_callout"
-FIG_SIZE_IN = (3.54, 4.0)
 GRID_KW = dict(height_ratios=[1, 1, 0.03], hspace=0.22, wspace=0.08,
                left=0.02, right=0.98, top=0.93, bottom=0.18)
-TITLE_PT, LEGEND_PT, CBAR_PT = 6, 4.5, 5
-CONTOUR_WIDTH = 1.0
 BSE_CONTOUR_COLOR = C.XENOTIME_CONTOUR_COLOR
 PHASE_CONTOUR_COLOR, CHANNEL_CONTOUR_COLOR = "white", "cyan"
 LABEL_FACE, LABEL_TEXT = "black", "white"
@@ -40,7 +38,25 @@ SCALEBAR_COLOR = "white"
 CHANNEL_CMAP = "hot"
 CBAR_LABEL = "Relative intensity"
 PANEL_LABEL_XY = (0.04, 0.96)
-LEGEND_MAX_COLS = 5
+STYLE: dict[str, object] = {
+    "fig_w": 3.54, "fig_h": 4.0,            # inches
+    "title_pt": 6, "legend_pt": 4.5, "cbar_pt": 5, "scalebar_pt": 7,
+    "contour_width": 1.0,
+    "legend_max_cols": 5,
+}
+SAVE_KW: dict = {"bbox_inches": "tight"}
+
+
+@dataclass(frozen=True, eq=False)
+class Result:
+    numbers: dict
+    bse: np.ndarray                 # the window crops (2x): BSE, final labels, Y and P intensities,
+    labels: np.ndarray              # and the dilated xenotime mask drawn as the contour
+    y: np.ndarray
+    p: np.ndarray
+    contour: np.ndarray
+    keys: dict[int, str]            # label -> phase key
+    pixel_size_um: float            # 2x pixel size, for the scale bar
 
 
 def region(labels: np.ndarray, label: int, pad: int) -> tuple[dict, slice, slice]:
@@ -70,6 +86,7 @@ def _add_scalebar(
     pixel_size_um: float,
     bar_length_um: float | None = None,
     loc: str = "lower right",
+    fontsize: float = 7,
 ) -> None:
     """Add a simple scalebar to an axes.
 
@@ -82,6 +99,8 @@ def _add_scalebar(
         Desired physical length.  If None, auto-select a round number.
     loc : str
         "lower right" or "lower left".
+    fontsize : float
+        Label font size in points.
     """
     xlim = ax.get_xlim()
     ylim = ax.get_ylim()
@@ -112,7 +131,7 @@ def _add_scalebar(
     ax.text(
         (x_start + x_end) / 2, y_bar - view_height_px * 0.03,
         f"{bar_length_um:.0f} \u00b5m",
-        color=SCALEBAR_COLOR, fontsize=7, ha="center", va="top",
+        color=SCALEBAR_COLOR, fontsize=fontsize, ha="center", va="top",
         bbox=dict(facecolor="black", alpha=0.4, edgecolor="none",
                   boxstyle="round,pad=0.1"),
     )
@@ -124,60 +143,69 @@ def _need(run: Run, element: str) -> None:
                            f"(elements: {', '.join(run.element_order)})")
 
 
-def _draw(run: Run, mask: np.ndarray, rs: slice, cs: slice, path: Path) -> None:
-    y, p = run.channel(Y_ELEMENT)[rs, cs], run.channel(P_ELEMENT)[rs, cs]
+def figure_callout(result: Result, **style):
+    """Fig 6 as a Figure; style overrides any key of STYLE."""
+    s = render.style(STYLE, style)
+    y, p, m, lab = result.y, result.p, result.contour, result.labels
     vmax = float(max(y.max(), p.max()))
-    m = ndimage.binary_dilation(mask)[rs, cs]
-    lab = run.labels[rs, cs]
-    fig = plt.figure(figsize=FIG_SIZE_IN)
+    fig = plt.figure(figsize=(s.fig_w, s.fig_h))
     gs = GridSpec(3, 2, figure=fig, **GRID_KW)
     axes = [fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1]),
             fig.add_subplot(gs[1, 0]), fig.add_subplot(gs[1, 1])]
     ax_a, ax_b, ax_c, ax_d = axes
 
-    ax_a.imshow(render.bse_gray(run.bse[rs, cs]), interpolation="nearest")
-    ax_a.contour(m, levels=[0.5], colors=[BSE_CONTOUR_COLOR], linewidths=CONTOUR_WIDTH)
-    ax_a.set_title("BSE", fontsize=TITLE_PT)
-    _add_scalebar(ax_a, run.geometry.pixel_size_um_2x)
+    ax_a.imshow(render.bse_gray(result.bse), interpolation="nearest")
+    ax_a.contour(m, levels=[0.5], colors=[BSE_CONTOUR_COLOR], linewidths=s.contour_width)
+    ax_a.set_title("BSE", fontsize=s.title_pt)
+    _add_scalebar(ax_a, result.pixel_size_um, fontsize=s.scalebar_pt)
 
-    ax_b.imshow(render.colorize(lab, run.keys), interpolation="nearest")
-    ax_b.contour(m, levels=[0.5], colors=[PHASE_CONTOUR_COLOR], linewidths=CONTOUR_WIDTH)
-    ax_b.set_title("Phase map", fontsize=TITLE_PT)
+    ax_b.imshow(render.colorize(lab, result.keys), interpolation="nearest")
+    ax_b.contour(m, levels=[0.5], colors=[PHASE_CONTOUR_COLOR], linewidths=s.contour_width)
+    ax_b.set_title("Phase map", fontsize=s.title_pt)
 
     ims = []
     for ax, img, title in ((ax_c, y, "Y-L intensity"), (ax_d, p, "P-K intensity")):
         ims.append(ax.imshow(img, cmap=CHANNEL_CMAP, vmin=0, vmax=vmax, interpolation="nearest"))
-        ax.contour(m, levels=[0.5], colors=[CHANNEL_CONTOUR_COLOR], linewidths=CONTOUR_WIDTH)
-        ax.set_title(title, fontsize=TITLE_PT)
+        ax.contour(m, levels=[0.5], colors=[CHANNEL_CONTOUR_COLOR], linewidths=s.contour_width)
+        ax.set_title(title, fontsize=s.title_pt)
     for col, im in enumerate(ims):
         cb = fig.colorbar(im, cax=fig.add_subplot(gs[2, col]), orientation="horizontal")
-        cb.set_label(CBAR_LABEL, fontsize=CBAR_PT)
-        cb.ax.tick_params(labelsize=CBAR_PT)
+        cb.set_label(CBAR_LABEL, fontsize=s.cbar_pt)
+        cb.ax.tick_params(labelsize=s.cbar_pt)
 
     for ax, tag in zip(axes, "abcd"):
         ax.set_xticks([])
         ax.set_yticks([])
-        ax.text(*PANEL_LABEL_XY, f"({tag})", transform=ax.transAxes, fontsize=TITLE_PT, fontweight="bold",
+        ax.text(*PANEL_LABEL_XY, f"({tag})", transform=ax.transAxes, fontsize=s.title_pt, fontweight="bold",
                 color=LABEL_TEXT, va="top", ha="left", bbox=dict(facecolor=LABEL_FACE, edgecolor="none", pad=1.5))
 
-    present = [run.keys[int(v)] for v in np.unique(lab) if int(v) in run.keys and run.keys[int(v)] in C.PALETTE]
+    keys = result.keys
+    present = [keys[int(v)] for v in np.unique(lab) if int(v) in keys and keys[int(v)] in C.PALETTE]
     if present:
         fig.legend(handles=[Patch(color=C.PALETTE[k], label=C.DISPLAY_NAMES.get(k, k)) for k in present],
-                   loc="lower center", ncol=min(len(present), LEGEND_MAX_COLS), fontsize=LEGEND_PT,
+                   loc="lower center", ncol=min(len(present), s.legend_max_cols), fontsize=s.legend_pt,
                    frameon=False)
-    for ext in ("pdf", "png"):
-        fig.savefig(path.with_suffix(f".{ext}"), dpi=300, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
+    return fig
 
 
-def run(run: Run, out: Path, data: DataPaths) -> dict:
+def analyze(run: Run, data: DataPaths) -> Result:
     for element in (Y_ELEMENT, P_ELEMENT):
         _need(run, element)
     label = run.phase(C.XENOTIME_KEY)
     labels = run.labels
     mask = labels == label
     info, rs, cs = region(labels, label, C.XENOTIME_PAD_PX_2X)
+    numbers = {"n_pixels_2x": int(mask.sum()), **info, "roi_2x": [rs.start, cs.start, rs.stop, cs.stop]}
+    # crops are copies, so the Result does not hold the full maps
+    return Result(numbers=numbers, bse=run.bse[rs, cs].copy(), labels=labels[rs, cs].copy(),
+                  y=run.channel(Y_ELEMENT)[rs, cs].copy(), p=run.channel(P_ELEMENT)[rs, cs].copy(),
+                  contour=ndimage.binary_dilation(mask)[rs, cs], keys=dict(run.keys),
+                  pixel_size_um=run.geometry.pixel_size_um_2x)
+
+
+def run(run: Run, out: Path, data: DataPaths) -> dict:
+    result = analyze(run, data)
     figs = Path(out) / "figures"
     figs.mkdir(parents=True, exist_ok=True)
-    _draw(run, mask, rs, cs, figs / FIG_NAME)
-    return {"n_pixels_2x": int(mask.sum()), **info, "roi_2x": [rs.start, cs.start, rs.stop, cs.stop]}
+    render.save(figure_callout(result), figs / FIG_NAME, **SAVE_KW)
+    return result.numbers
