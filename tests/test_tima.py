@@ -61,7 +61,7 @@ def test_fig5_window_clamps_frozen_position(synth_h5, monkeypatch):
     monkeypatch.setattr(C, "FIG5_WINDOW_XY", (5000, 7000))
     with Run.open(synth_h5) as run:
         k = run.labels_1x
-        x0, y0, size, _ = tima.fig5_window(k, k.copy(), run)
+        x0, y0, size, _ = tima.choose_fig5_window(k, k.copy(), run)
     h, w = k.shape
     assert size == min(C.FIG5_WINDOW_SIZE, h, w)
     assert (x0, y0) == (w - size, h - size)

@@ -115,6 +115,12 @@ def test_override_changes_the_figure(key, results, tmp_path):
     assert base != changed
 
 
+def test_tima_font_pt_changes_fig4(results, tmp_path):
+    # fig3 and fig5 have no text without its own size key, so font_pt leaves them unchanged
+    base = _hash(_draw("fig4", results), "tima", tmp_path / "a.png")
+    assert _hash(_draw("fig4", results, font_pt=14), "tima", tmp_path / "b.png") != base
+
+
 @pytest.mark.parametrize("key", ["fig3", "fig4", "fig5"])
 def test_tima_pdf_uses_truetype_fonts(key, results, cli_out, cli_numbers, tmp_path):
     cli_numbers["tima"]

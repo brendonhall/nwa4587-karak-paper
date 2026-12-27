@@ -41,9 +41,11 @@ N.register({
     "tima.fig5_window.size": N.Spec("int"), "tima.fig5_window.n_both_pyroxene": N.Spec("int"),
 })
 
-RC = {"font.family": "sans-serif", "font.size": 8.5, "pdf.fonttype": 42}
+# rc params for drawing and saving; text sizes come from STYLE, so font.size is not set here
+RC = {"font.family": "sans-serif", "pdf.fonttype": 42}
 STYLE: dict[str, object] = {
     "fig_w": 6.69,                  # inches, all three figures
+    "font_pt": 8.5,                 # text without its own key: the Fig 4 bar-axis ticks and offset
     "title_pt": 9, "legend_pt": 7,
     "fig3_panel_w": 3.15, "fig3_legend_h": 0.85, "fig3_margin_h": 0.35,   # inches
     "fig3_legend_ncol": 3,
@@ -53,7 +55,7 @@ STYLE: dict[str, object] = {
     "fig5_legend_pt": 7.5, "fig5_legend_ncol": 3,
 }
 SAVE_KW: dict = {"bbox_inches": "tight"}
-SAVE_RC: dict = RC                  # rc params while saving: the same RC the figures are drawn under
+SAVE_RC: dict = RC                  # rc params while saving: the RC the figures are drawn under
 
 
 @dataclass(frozen=True, eq=False)
@@ -98,7 +100,8 @@ def find_densest_window(k, t, run: Run, size: int, stride: int) -> tuple[int, in
     return best[1], best[2], best[0]
 
 
-def fig5_window(k, t, run: Run, window: tuple[int, int, int] | None = None) -> tuple[int, int, int, int]:
+def choose_fig5_window(k, t, run: Run, window: tuple[int, int, int] | None = None,
+                       ) -> tuple[int, int, int, int]:
     """Fig 5 window x0, y0, size, n_both_pyroxene. window (x0, y0, size) overrides the frozen
     position or the search; it is clipped to the map like the frozen position."""
     h, w = k.shape
@@ -111,9 +114,6 @@ def fig5_window(k, t, run: Run, window: tuple[int, int, int] | None = None) -> t
         x0, y0, _ = find_densest_window(k, t, run, size, C.FIG5_WINDOW_STRIDE)
     kp, tp = _pyx(k[y0:y0 + size, x0:x0 + size], run, t[y0:y0 + size, x0:x0 + size])
     return x0, y0, size, int((kp & tp).sum())
-
-
-_fig5_window = fig5_window          # analyze() takes a keyword of the same name
 
 
 def _key_colors() -> dict[str, tuple]:
@@ -216,6 +216,8 @@ def _fig4_bars(ax, k, agree, included, mapping, s) -> None:
     ax.invert_yaxis()
     ax.set_xlim(0, (tot.max() if len(tot) else 1) * 1.18)
     ax.ticklabel_format(axis="x", style="sci", scilimits=(0, 0))
+    ax.tick_params(labelsize=s.font_pt)
+    ax.xaxis.get_offset_text().set_fontsize(s.font_pt)
     ax.set_title(C.FIG4_TITLE_B, fontsize=s.title_pt, fontweight="bold", loc="left")
 
 
@@ -343,7 +345,7 @@ def analyze(run: Run, data: DataPaths, dx: int = C.TIMA_DX, dy: int = C.TIMA_DY,
     kc, tc = T.combine_pyroxene(run.phase, k, t)
     cb = _metrics(run, kc, tc, "combined")
     full_rare, rare = _rare(kc, tc, run)
-    win = _fig5_window(k, t, run, fig5_window)
+    win = choose_fig5_window(k, t, run, fig5_window)
     agree, included = T.agreement_masks(k, t, sp[0], sp[1], sp[2])
     summaries = {"split": _summary(sp[3], sp[4], sp[5], sp[6]),
                  "combined": _summary(cb[3], cb[4], cb[5], cb[6])}
