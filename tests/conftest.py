@@ -24,3 +24,13 @@ def small_colormap(monkeypatch):
     from nwa4587_paper import constants as C
 
     monkeypatch.setattr(C, "COLORMAP", C.ColormapSettings(lut_n=256, n_test=500, cmaps=("jet",)))
+
+
+@pytest.fixture(scope="session")
+def synth_tree(tmp_path_factory):
+    """`paper synth` output: results/paperflow.h5, data/eds and data/tima."""
+    from nwa4587_paper import cli
+
+    root = tmp_path_factory.mktemp("tree")
+    assert cli.main(["synth", str(root)]) == 0
+    return root

@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv python install 3.12
-      - run: uv sync --group dev
+      - run: uv sync --group dev --group notebooks
       - uses: actions/cache@v4
         with:
           path: .venv/lib/python3.*/.cache
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv python install 3.12
-      - run: uv sync
+      - run: uv sync --group notebooks
       - uses: actions/cache@v4
         with:
           path: .venv/lib/python3.*/.cache
@@ -31,6 +31,7 @@ jobs:
       # 19,51 is synth.SYNTH_TIMA_DX/DY
       - run: uv run paper figures --h5 smoke/results/paperflow.h5 --out smoke/results --data smoke/data --tima-offset 19,51
       - run: uv run paper numbers --h5 smoke/results/paperflow.h5 --out smoke/results --data smoke/data
+      - run: uv run paper notebooks --h5 smoke/results/paperflow.h5 --data smoke/data --out smoke/results --tima-offset 19,51
       - name: Check outputs
         run: |
           test -s smoke/results/numbers.tex
@@ -50,3 +51,4 @@ jobs:
           test -s smoke/results/figures/fig8_lamellae.pdf
           test -s smoke/results/tables/lamellae_grain_table.csv
           test -s smoke/results/numbers/colormap.json
+          test -s smoke/results/notebooks/06_phases_and_fingerprints.html
