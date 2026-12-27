@@ -32,6 +32,7 @@ SYNTH_TIMA_DX = C.TIMA_DX - 1900
 SYNTH_TIMA_DY = C.TIMA_DY - 1000
 SYNTH_TILE_SIZE = 32          # gives a 2 x 2 grid on the 64 x 48 image
 SYNTH_NOISE_SIGMA = 0.02
+SYNTH_OLIV_RULE = "Y > 0.4"   # only the olivine rows carry Y above 0.4 in the synthetic cube
 
 
 def _synth_flow() -> dict:
@@ -39,6 +40,12 @@ def _synth_flow() -> dict:
     for node in flow["nodes"]:
         if node["id"] == "hdb":
             node["params"]["tile_size"] = SYNTH_TILE_SIZE
+        if node["id"] == "oliv":
+            node["params"]["rule"] = SYNTH_OLIV_RULE
+        if node["id"] == "weath":
+            node["params"]["features"] = "Ca/(Ca+Mg),BSE,Y"
+        if node["id"] == "phos":
+            node["params"].update(features="Ca,Mg,Y", order_by="Ca")
     return flow
 
 
@@ -92,9 +99,9 @@ def final_labels() -> tuple[np.ndarray, np.ndarray, np.ndarray, list[dict]]:
     n = lambda lab, arr=img: int((arr == lab).sum())
     history = [
         {"stage": "split_threshold", "parent": 2, "new_labels": [11], "names": {"11": SYNTH_NAMES[11]},
-         "n_pixels": {"11": n(11)}, "method": "Fe-K > 0.6 & Ca < 0.10", "note": "synthetic"},
+         "n_pixels": {"11": n(11)}, "method": SYNTH_OLIV_RULE, "note": "synthetic"},
         {"stage": "split_gmm", "parent": 2, "new_labels": [12], "names": {"12": SYNTH_NAMES[12]},
-         "n_pixels": {"12": n(12)}, "method": "GMM 2-component on Ca/(Ca+Mg)+BSE+Fe-K", "note": "synthetic",
+         "n_pixels": {"12": n(12)}, "method": "GMM 2-component on Ca/(Ca+Mg)+BSE+Y", "note": "synthetic",
          "component_means": {"2": {"Ca/(Ca+Mg)": 0.43}, "12": {"Ca/(Ca+Mg)": 0.62}}},
         {"stage": "split_hires", "parent": 2, "new_labels": [13, 14],
          "names": {"13": SYNTH_NAMES[13], "14": SYNTH_NAMES[14]},
@@ -104,7 +111,7 @@ def final_labels() -> tuple[np.ndarray, np.ndarray, np.ndarray, list[dict]]:
          "component_means": {"14": {"Ca/(Ca+Mg)": 0.53}, "13": {"Ca/(Ca+Mg)": 0.31}}},
         {"stage": "split_gmm", "parent": 7, "new_labels": [15, 16],
          "names": {"15": SYNTH_NAMES[15], "16": SYNTH_NAMES[16]},
-         "n_pixels": {"15": n(15), "16": n(16)}, "method": "GMM 2-component on Cl+Na+Mg+F", "note": "synthetic"},
+         "n_pixels": {"15": n(15), "16": n(16)}, "method": "GMM 2-component on Ca+Mg+Y", "note": "synthetic"},
     ]
     return img, mask, hires, history
 
@@ -121,6 +128,7 @@ def _cube(img: np.ndarray) -> np.ndarray:
     p[:] = 0.02
     y[img == 10] = 0.9
     p[img == 10] = 0.9
+    y[img == 11] = 0.5
     return cube
 
 

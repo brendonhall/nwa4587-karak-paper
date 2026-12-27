@@ -5,15 +5,17 @@ A file from an older karak that lacks a group raises `io.MissingInput` naming it
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import to_rgb
 from matplotlib.figure import Figure
 
 from . import constants as C
 from . import render
-from .io import Run
+from .io import DataPaths, MissingInput, Run
 
 Window = tuple[int, int, int, int]   # row0, col0, height, width in working (2x) pixels
 
@@ -32,7 +34,11 @@ def crop(run: Run, window: Window | str | None) -> tuple[slice, slice]:
 
     A name is looked up in `constants.WINDOWS`. None gives the whole image.
     """
-    h, w = run.geometry.shape_2x
+    return _clip(run.geometry.shape_2x, window)
+
+
+def _clip(shape: tuple[int, int], window: Window | str | None) -> tuple[slice, slice]:
+    h, w = shape
     if window is None:
         return slice(0, h), slice(0, w)
     if isinstance(window, str):
@@ -213,3 +219,283 @@ def show_tile(run: Run, tile_id: int, **style) -> Figure:
     fig.colorbar(im, ax=axes[0, 2], fraction=0.046)
     fig.tight_layout()
     return fig
+
+
+# ----- splits -----
+SPLIT_STYLE: dict[str, object] = {"panel_w": 3.2, "panel_h": 3.2, "bins": 60, "line_color": "crimson",
+                                  "hist_color": "0.45", "title_pt": 8, "tick_pt": 6}
+PHASE_STYLE: dict[str, object] = {"panel_w": 3.6, "panel_h": 3.2, "bar_color": "0.45", "err_color": "black",
+                                  "title_pt": 8, "tick_pt": 6, "xlabel_rotation": 60}
+N_REGIONS = 5
+
+
+@dataclass
+class SplitView:
+    node_id: str
+    kind: str                      # split_threshold | split_gmm | split_hires
+    params: dict
+    record: dict
+    before: np.ndarray             # working-resolution labels before the split
+    after: np.ndarray              # working-resolution labels after the split
+    moved: np.ndarray              # bool, pixels whose label changed
+    features: dict[str, np.ndarray] = field(default_factory=dict)   # values at the parent pixels
+    keys: dict[int, str] = field(default_factory=dict)              # phase keys for before and after
+
+
+def _split_params(run: Run, node_id: str) -> dict:
+    for node in run.flow["nodes"]:
+        if node["id"] == node_id:
+            return dict(node["params"])
+    return {}
+
+
+def _feature_tokens(kind: str, params: dict) -> list[str]:
+    from karak.stages.params_text import parse_csv, parse_rule
+
+    if kind == "split_threshold":
+        seen: list[str] = []
+        for channel, _, _ in parse_rule(params["rule"], "rule"):
+            if channel not in seen:
+                seen.append(channel)
+        return seen
+    if kind == "split_gmm":
+        return parse_csv(params["features"])
+    return [params["feature"].strip()]
+
+
+def _need_element(run: Run, name: str) -> None:
+    if name not in run.element_order:
+        raise MissingInput(f"channel '{name}' is not in the denoised cube of {run.f.filename}; "
+                           f"channels: {', '.join(run.element_order)}")
+
+
+def _feature_at(run: Run, token: str, where: np.ndarray) -> np.ndarray:
+    """One split feature (channel, BSE or A/(A+B)) of the denoised cube at the pixels of `where`."""
+    from karak.clustering.features import parse_feature
+
+    kind, args = parse_feature(token)
+    rr, cc = np.nonzero(where)
+    if rr.size == 0:
+        return np.empty(0, np.float32)
+    rs = slice(int(rr.min()), int(rr.max()) + 1)
+
+    def channel(name: str) -> np.ndarray:
+        _need_element(run, name)
+        return run.cube("denoised", (rs, slice(None)), [name])[rr - rs.start, cc, 0].astype(np.float64)
+
+    if kind == "bse":
+        return run.bse[rr, cc].astype(np.float32)
+    if kind == "channel":
+        return channel(args[0]).astype(np.float32)
+    a, b = channel(args[0]), channel(args[1])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return (a / (a + b)).astype(np.float32)
+
+
+def _hires_features(run: Run, token: str, parent2x: np.ndarray, data: DataPaths) -> np.ndarray:
+    """The hires feature at the 1x pixels inside the parent region, read from the raw PNGs."""
+    from karak.clustering.features import parse_feature
+
+    from .io import load_channel_1x
+
+    kind, args = parse_feature(token)
+    trim = run.geometry.header_trim_px
+    r = run.geometry.ratio
+    chans = [load_channel_1x(data.eds_dir, e, trim) for e in args]
+    h, w = chans[0].shape
+    up = np.repeat(np.repeat(parent2x, r, 0), r, 1)
+    hh, ww = min(h, up.shape[0]), min(w, up.shape[1])
+    sel = up[:hh, :ww]
+    vals = [c[:hh, :ww][sel].astype(np.float64) for c in chans]
+    if kind == "ratio":
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return (vals[0] / (vals[0] + vals[1])).astype(np.float32)
+    return vals[0].astype(np.float32)
+
+
+def split_view(run: Run, node_id: str, data: DataPaths | None = None) -> SplitView:
+    """Before and after label maps of one split node and the feature values it used.
+
+    The features are read at the parent phase's pixels, one channel at a time. A
+    split_hires node has features only when the raw PNGs are present in `data`.
+    """
+    rec = run.split_record(node_id)
+    kind = rec["stage"]
+    params = _split_params(run, node_id)
+    ids = run.split_node_ids
+    i = ids.index(node_id)
+    before = run.labels_before(node_id)
+    after = run.labels if i == len(ids) - 1 else run.labels_before(ids[i + 1])
+    parents = [int(p) for p in rec.get("parents", [rec["parent"]])]
+    where = np.isin(before, parents)
+    features: dict[str, np.ndarray] = {}
+    if params:
+        for token in _feature_tokens(kind, params):
+            if kind == "split_hires":
+                if data is not None and data.eds_dir is not None and Path(data.eds_dir).is_dir():
+                    features[token] = _hires_features(run, token, where, data)
+            else:
+                features[token] = _feature_at(run, token, where)
+    return SplitView(node_id=node_id, kind=kind, params=params, record=rec, before=before, after=after,
+                     moved=before != after, features=features, keys=run.keys_before(node_id))
+
+
+def _marks(view: SplitView, token: str) -> list[float]:
+    """The recorded threshold values or component means to draw on one feature histogram."""
+    if view.kind == "split_threshold":
+        from karak.stages.params_text import parse_rule
+
+        return [v for ch, _, v in parse_rule(view.params["rule"], "rule") if ch == token]
+    means = view.record.get("component_means", {})
+    return [float(m[token]) for m in means.values() if token in m]
+
+
+def show_split(view: SplitView, window: Window | str | None = None, **style) -> Figure:
+    """Before and after maps of a split and a histogram per feature with the recorded marks."""
+    s = render.style(SPLIT_STYLE, style)
+    rs, cs = _clip(view.before.shape, window)
+    feats = list(view.features.items())
+    n = 2 + len(feats)
+    fig, axes = plt.subplots(1, n, figsize=(s.panel_w * n, s.panel_h), squeeze=False)
+    for ax, img, title in ((axes[0, 0], view.before, "before"), (axes[0, 1], view.after, "after")):
+        ax.imshow(render.colorize(img[rs, cs], view.keys), interpolation="nearest")
+        ax.set_title(f"{view.node_id}: {title}", fontsize=s.title_pt)
+        ax.tick_params(labelsize=s.tick_pt)
+    for ax, (token, vals) in zip(axes[0, 2:], feats):
+        v = vals[np.isfinite(vals)]
+        if v.size:
+            ax.hist(v, bins=int(s.bins), color=s.hist_color)
+        for x in _marks(view, token):
+            ax.axvline(x, color=s.line_color, linewidth=1)
+        ax.set_title(token, fontsize=s.title_pt)
+        ax.tick_params(labelsize=s.tick_pt)
+    fig.tight_layout()
+    return fig
+
+
+# ----- phases -----
+def phase_summary(run: Run, key: str) -> dict:
+    """Pixels, share of the mineral pixels, mean and std per element and the largest regions of one phase.
+
+    Regions are 4-connected. Each is (row0, col0, height, width, n_pixels). A phase with no
+    pixels gives a count of 0 and empty mean, std and regions.
+    """
+    from scipy import ndimage
+
+    label = run.phase(key)
+    n = int(run.counts.get(label, 0))
+    out = {"label": label, "name": run.names[label], "n_pixels": n,
+           "pct_of_mineral": 0.0, "mean": {}, "std": {}, "regions": []}
+    if n == 0:
+        return out
+    out["pct_of_mineral"] = 100.0 * n / run.n_mineral_pixels
+    where = run.labels == label
+    rr, cc = np.nonzero(where)
+    rs = slice(int(rr.min()), int(rr.max()) + 1)
+    run._need_group("denoised")
+    px = run.node("denoised/cube")[rs, :, :][rr - rs.start, cc, :]   # one read decompresses each chunk once
+    for i, el in enumerate(run.element_order):
+        out["mean"][el] = float(px[:, i].mean(dtype=np.float64))
+        out["std"][el] = float(px[:, i].std(dtype=np.float64))
+    del px
+    lab, count = ndimage.label(where)
+    sizes = np.bincount(lab.ravel(), minlength=count + 1)[1:]
+    boxes = ndimage.find_objects(lab)
+    order = sorted(range(count), key=lambda i: (-int(sizes[i]), boxes[i][0].start, boxes[i][1].start))
+    for i in order[:N_REGIONS]:
+        r, c = boxes[i]
+        out["regions"].append((int(r.start), int(c.start), int(r.stop - r.start), int(c.stop - c.start),
+                               int(sizes[i])))
+    return out
+
+
+def show_phase(run: Run, key: str, window: Window | str | None = None, **style) -> Figure:
+    """The phase in its colour over the BSE image and its mean spectrum."""
+    s = render.style(PHASE_STYLE, style)
+    summ = phase_summary(run, key)
+    rs, cs = crop(run, window)
+    img = render.bse_gray(run.bse[rs, cs])
+    hit = run.labels[rs, cs] == summ["label"]
+    img[hit] = to_rgb(C.PALETTE.get(key, C.PALETTE_FALLBACK_COLOR))
+    fig, axes = plt.subplots(1, 2, figsize=(2 * s.panel_w, s.panel_h), squeeze=False)
+    axes[0, 0].imshow(img, interpolation="nearest")
+    axes[0, 0].set_title(f"{key} ({summ['n_pixels']} px)", fontsize=s.title_pt)
+    axes[0, 0].tick_params(labelsize=s.tick_pt)
+    ax = axes[0, 1]
+    if summ["mean"]:
+        els = list(summ["mean"])
+        ax.bar(range(len(els)), [summ["mean"][e] for e in els], yerr=[summ["std"][e] for e in els],
+               color=s.bar_color, ecolor=s.err_color)
+        ax.set_xticks(range(len(els)))
+        ax.set_xticklabels(els, rotation=s.xlabel_rotation, ha="right")
+    else:
+        ax.text(0.5, 0.5, "no pixels", ha="center", va="center", transform=ax.transAxes)
+    ax.set_title("mean spectrum", fontsize=s.title_pt)
+    ax.tick_params(labelsize=s.tick_pt)
+    fig.tight_layout()
+    return fig
+
+
+def abundance_table(run: Run) -> list[dict]:
+    """Table 2 rows: phases with pixels, largest first."""
+    from . import tables
+
+    return tables.table2_rows(run)
+
+
+# ----- crop reruns -----
+def rerun_denoise(run: Run, window: Window | str, **params) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Raw crop, stored denoised crop and the crop denoised again with the flow's `dn` settings.
+
+    `params` replaces any DenoiseConfig field. The filter sees only the crop, so pixels near
+    the crop edge can differ from the stored full-image result.
+    """
+    import dataclasses
+
+    from karak.core_params import DenoiseConfig
+    from karak.preprocessing.denoise import denoise_cube
+
+    fields = [f.name for f in dataclasses.fields(DenoiseConfig)]
+    bad = [k for k in params if k not in fields]
+    if bad:
+        raise TypeError(f"unknown denoise parameter '{bad[0]}'; valid parameters: {', '.join(fields)}")
+    cfg = DenoiseConfig(**{**{k: run.flow_param("dn", k) for k in fields}, **params})
+    rs, cs = crop(run, window)
+    raw = run.cube("raw", (rs, cs))
+    stored = run.cube("denoised", (rs, cs))
+    new = np.asarray(denoise_cube(raw, run.mask[rs, cs], cfg, workers=1), np.float32)
+    return raw, stored, new
+
+
+def rerun_split(run: Run, node_id: str, window: Window | str, **params) -> tuple[np.ndarray, np.ndarray]:
+    """Stored after-map crop and the crop split again by the flow's threshold rule.
+
+    `params` may replace `rule` or `target_phase`. karak numbers the new label from the crop
+    maximum, so it is mapped to the child label in the split record before the comparison.
+    """
+    from karak.clustering.refinement import threshold_split
+    from karak.stages.params_text import parse_rule
+
+    rec = run.split_record(node_id)
+    if rec["stage"] != "split_threshold":
+        raise ValueError(f"node '{node_id}' is a {rec['stage']} node; only split_threshold nodes can be rerun")
+    bad = [k for k in params if k not in ("rule", "target_phase")]
+    if bad:
+        raise TypeError(f"unknown split parameter '{bad[0]}'; valid parameters: rule, target_phase")
+    flow = _split_params(run, node_id)
+    rule = params.get("rule", flow["rule"])
+    target = int(params.get("target_phase", flow["target_phase"]))
+    rs, cs = crop(run, window)
+    ids = run.split_node_ids
+    i = ids.index(node_id)
+    before = run.labels_before(node_id)[rs, cs]
+    stored = (run.labels if i == len(ids) - 1 else run.labels_before(ids[i + 1]))[rs, cs]
+    rr, cc = np.nonzero(run.mask[rs, cs])
+    cube = run.cube("denoised", (rs, cs))
+    flat, new_label, _ = threshold_split(before[rr, cc].astype(np.int32), cube, np.stack([rr, cc], 1),
+                                         list(run.element_order), target, parse_rule(rule, "rule"))
+    new = before.copy()
+    if new_label >= 0:
+        child = int(rec["new_labels"][0])
+        new[rr[flat == new_label], cc[flat == new_label]] = child
+    return stored, new

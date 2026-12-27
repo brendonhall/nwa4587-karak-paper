@@ -106,3 +106,109 @@ def test_show_functions_return_figures(run):
         explore.show_channels(run, run.element_order[:1], nope=1)
     with pytest.raises(ValueError):
         explore.show_tile(run, 99)
+
+
+# ----- Task 6: splits, phases, crop reruns -----
+from nwa4587_paper import fingerprints, tables  # noqa: E402
+from nwa4587_paper.io import DataPaths  # noqa: E402
+
+
+def _threshold_node(run):
+    return next(n for n in run.split_node_ids if run.split_record(n)["stage"] == "split_threshold")
+
+
+def test_split_views_cover_the_history(run):
+    for node_id in run.split_node_ids:
+        v = explore.split_view(run, node_id)
+        assert v.before.shape == v.after.shape == run.mask.shape
+        assert v.moved.sum() == (v.before != v.after).sum() > 0
+    np.testing.assert_array_equal(explore.split_view(run, run.split_node_ids[-1]).after, run.labels)
+
+
+def test_split_view_features_sit_at_the_parent_pixels(run):
+    v = explore.split_view(run, _threshold_node(run))
+    assert v.kind == "split_threshold" and list(v.features) == ["Y"]
+    assert v.features["Y"].size == int((v.before == v.record["parent"]).sum())
+    g = explore.split_view(run, next(n for n in run.split_node_ids if run.split_record(n)["stage"] == "split_gmm"))
+    assert set(g.features) == {"Ca/(Ca+Mg)", "BSE", "Y"}
+    assert all(v.size == int((g.before == g.record["parent"]).sum()) for v in g.features.values())
+
+
+def test_split_view_hires_features_need_the_pngs(run, synth_eds):
+    node = next(n for n in run.split_node_ids if run.split_record(n)["stage"] == "split_hires")
+    assert explore.split_view(run, node).features == {}
+    assert explore.split_view(run, node, DataPaths(eds_dir=None)).features == {}
+    v = explore.split_view(run, node, DataPaths(eds_dir=synth_eds))
+    vals = v.features["Ca/(Ca+Mg)"]
+    assert vals.size > 0 and np.isfinite(vals).any()
+
+
+def test_show_split_draws_marks_and_checks_style(run):
+    v = explore.split_view(run, _threshold_node(run))
+    fig = explore.show_split(v, (0, 0, 64, 48))
+    assert len(fig.axes) == 2 + len(v.features)
+    assert any(abs(x - 0.4) < 1e-9 for l in fig.axes[-1].lines for x in l.get_xdata())
+    plt.close(fig)
+    with pytest.raises(TypeError, match="valid keys"):
+        explore.show_split(v, bnis=3)
+
+
+def test_phase_summary_of_a_phase(run):
+    key = run.keys[3]
+    s = explore.phase_summary(run, key)
+    assert s["label"] == 3 and s["n_pixels"] == run.counts[3]
+    assert s["pct_of_mineral"] == pytest.approx(100 * run.counts[3] / run.n_mineral_pixels)
+    fp = fingerprints.compute(run)[3]
+    for i, el in enumerate(run.element_order):
+        assert s["mean"][el] == pytest.approx(float(fp["mean"][i]), abs=1e-4)
+        assert s["std"][el] == pytest.approx(float(fp["std"][i]), abs=1e-4)
+    assert 1 <= len(s["regions"]) <= 5
+    assert sum(r[4] for r in s["regions"]) <= s["n_pixels"]
+    r0, c0, h, w, n = s["regions"][0]
+    assert n == max(r[4] for r in s["regions"]) and h * w >= n
+
+
+def test_phase_summary_of_an_empty_phase(run, monkeypatch):
+    monkeypatch.setitem(run.names, 99, "Ghost (X)")
+    monkeypatch.setitem(run.keys, 99, "ghost")
+    s = explore.phase_summary(run, "ghost")
+    assert s["n_pixels"] == 0 and s["pct_of_mineral"] == 0.0
+    assert s["mean"] == {} and s["std"] == {} and s["regions"] == []
+    fig = explore.show_phase(run, "ghost")
+    plt.close(fig)
+
+
+def test_show_phase(run):
+    fig = explore.show_phase(run, run.keys[3], (0, 0, 64, 48))
+    assert len(fig.axes) == 2
+    plt.close(fig)
+
+
+def test_abundance_table_matches_table2(run):
+    assert explore.abundance_table(run) == tables.table2_rows(run)
+
+
+def test_rerun_denoise_with_flow_params_reproduces_nothing_wild(run):
+    raw, stored, new = explore.rerun_denoise(run, (0, 0, 64, 64))
+    assert raw.shape == stored.shape == new.shape and np.isfinite(new).all()
+    with pytest.raises(TypeError, match="sigma_spatail"):
+        explore.rerun_denoise(run, (0, 0, 64, 64), sigma_spatail=2.0)
+    _, _, wider = explore.rerun_denoise(run, (0, 0, 64, 64), sigma_spatial=3.0)
+    assert not np.array_equal(wider, new)
+
+
+def test_rerun_split_same_rule_same_crop(run):
+    node = _threshold_node(run)
+    stored, new = explore.rerun_split(run, node, (0, 0, 64, 64))
+    assert ((stored == new).mean()) == 1.0
+    assert (stored != explore.split_view(run, node).before[:64, :48]).any()
+    stored, new = explore.rerun_split(run, node, (40, 0, 20, 30), rule="Y > 0.9")
+    assert (stored != new).any()
+
+
+def test_rerun_split_rejects_other_nodes_and_keys(run):
+    gmm = next(n for n in run.split_node_ids if run.split_record(n)["stage"] == "split_gmm")
+    with pytest.raises(ValueError, match="split_gmm"):
+        explore.rerun_split(run, gmm, (0, 0, 64, 64))
+    with pytest.raises(TypeError):
+        explore.rerun_split(run, _threshold_node(run), (0, 0, 8, 8), ruel="Y > 1")
