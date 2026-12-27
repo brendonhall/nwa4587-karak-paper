@@ -1,5 +1,6 @@
 import csv
 
+from nwa4587_paper import synth
 from nwa4587_paper import numbers as N
 from nwa4587_paper import tables
 from nwa4587_paper.io import DataPaths, Run
@@ -20,7 +21,7 @@ def test_tables_writes_files_and_numbers(synth_h5, tmp_path):
     assert sum(int(r["pixels"]) for r in rows) == nums["n_mineral_pixels"] - noise
     assert abs(sum(float(r["pct"]) for r in rows) - 100.0 * (1 - noise / nums["n_mineral_pixels"])) < 0.01
     assert nums["phases"]["Xenotime"]["pixels"] == 16
-    assert nums["params"]["Tile size (px)"] == "1024"
+    assert nums["params"]["Tile size (px)"] == str(synth.SYNTH_TILE_SIZE)
     assert nums["n_phases_with_pixels"] == 9
 
 

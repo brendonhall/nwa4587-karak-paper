@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from nwa4587_paper.io import Run, phase_key, MissingPhase, load_channel_1x, find_png
+from nwa4587_paper import synth
 
 
 def test_phase_key():
@@ -73,7 +74,7 @@ def test_geometry_and_flow(synth_h5):
         assert g.shape_2x == (64, 48) and g.shape_1x == (128, 96)
         assert g.pixel_size_um_2x == 6.0
         assert run.flow["name"] == "paper"
-        assert run.flow_param("hdb", "tile_size") == 1024
+        assert run.flow_param("hdb", "tile_size") == synth.SYNTH_TILE_SIZE
         assert run.split_record("pyx")["component_means"]["14"]["Ca/(Ca+Mg)"] == 0.53
 
 

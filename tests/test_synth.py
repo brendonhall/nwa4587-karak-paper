@@ -90,3 +90,18 @@ def test_png16_round_trip(tmp_path):
 def test_tima_offsets():
     assert synth.SYNTH_TIMA_DX == C.TIMA_DX - 1900
     assert synth.SYNTH_TIMA_DY == C.TIMA_DY - 1000
+
+
+def test_synth_has_the_groups_of_a_real_run(synth_h5):
+    with h5py.File(synth_h5) as f:
+        for path in ("normalized/cube", "normalized/means", "normalized/stds", "clusters/tiled/tile_ids",
+                     "clusters/tiled/phase_fingerprints"):
+            assert path in f
+        assert int(f["clusters/tiled"].attrs["n_tiles"]) >= 2
+        assert f["clusters/pca_variance_ratio"].shape == (len(synth.ELEMENTS),)
+        assert abs(f["clusters/pca_variance_ratio"][:].sum() - 1.0) < 1e-6
+        assert (f["clusters/raw_labels"][:] == -1).sum() > 0
+        # cleaning fills the noise; the one -1 left is the pyroxene pixel with no hires label
+        assert (f["clusters/cleaned_labels"][:] == -1).sum() == 1
+        assert not np.array_equal(f["raw/Ca"][:], f["denoised/cube"][:, :, 0])
+        assert f["clusters/tiled/tile_n_pixels"][:].sum() == f["clusters/mineral_indices"].shape[0]
