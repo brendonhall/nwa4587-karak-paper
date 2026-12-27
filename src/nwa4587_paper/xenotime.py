@@ -201,7 +201,7 @@ def analyze(run: Run, data: DataPaths, *, pad: int = C.XENOTIME_PAD_PX_2X) -> Re
     # crops are copies, so the Result does not hold the full maps
     return Result(numbers=numbers, bse=run.bse[rs, cs].copy(), labels=labels[rs, cs].copy(),
                   y=run.channel(Y_ELEMENT)[rs, cs].copy(), p=run.channel(P_ELEMENT)[rs, cs].copy(),
-                  contour=ndimage.binary_dilation(mask)[rs, cs], keys=dict(run.keys),
+                  contour=ndimage.binary_dilation(mask)[rs, cs].copy(), keys=dict(run.keys),
                   pixel_size_um=run.geometry.pixel_size_um_2x)
 
 

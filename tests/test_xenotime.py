@@ -51,3 +51,10 @@ def test_cli_xenotime(synth_h5, synth_eds, tmp_path):
     assert rc == 0
     assert (tmp_path / "figures" / "fig6_xenotime_callout.png").exists()
     assert json.loads((tmp_path / "numbers" / "xenotime.json").read_text())["n_pixels_2x"] == 16
+
+
+def test_result_contour_owns_its_data(synth_h5):
+    with Run.open(synth_h5) as run:
+        result = xenotime.analyze(run, DataPaths())
+    assert result.contour.base is None
+    assert result.contour.flags.owndata

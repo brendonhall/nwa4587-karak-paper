@@ -107,13 +107,17 @@ def load_1x(run: Run, data: DataPaths) -> dict:
     return out
 
 
-def _crops(run: Run, d: dict, crop_1x: tuple[int, int, int, int] = C.FIG7_CROP_1X,
+def _crops(run: Run, d: dict, crops: tuple[int, int, int, int] | None = None,
            ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
-    """(1x crop, 2x crop): crop_1x clipped to the map, else the pyroxene bounding box."""
+    """(1x crop, 2x crop). crops=None uses C.FIG7_CROP_1X clipped to the map, and the pyroxene
+    bounding box when that window is empty. An explicit crops window is clipped to the map;
+    one that is empty after clipping raises ValueError."""
     h, w = d["labels"].shape
-    r0, r1, c0, c1 = crop_1x
-    r0, r1, c0, c1 = min(r0, h), min(r1, h), min(c0, w), min(c1, w)
+    r0, r1, c0, c1 = C.FIG7_CROP_1X if crops is None else crops
+    r0, r1, c0, c1 = max(0, min(r0, h)), max(0, min(r1, h)), max(0, min(c0, w)), max(0, min(c1, w))
     if r1 <= r0 or c1 <= c0:
+        if crops is not None:
+            raise ValueError(f"crops window {tuple(crops)} is empty on a {h} x {w} map")
         rows, cols = np.nonzero(d["aug_mask"] | d["pig_mask"])
         r0, r1, c0, c1 = int(rows.min()), int(rows.max()) + 1, int(cols.min()), int(cols.max()) + 1
     f = run.geometry.factor
@@ -206,7 +210,7 @@ def analyze(run: Run, data: DataPaths, *, crops: tuple[int, int, int, int] | Non
     require(data.eds_dir, "elemental PNG directory", "data --from PATH")
     d = load_1x(run, data)
     rec = run.split_record(SPLIT_NODE)
-    (r0, r1, c0, c1), (a0, a1, b0, b1) = _crops(run, d, C.FIG7_CROP_1X if crops is None else crops)
+    (r0, r1, c0, c1), (a0, a1, b0, b1) = _crops(run, d, crops)
     labs = {HIGH_KEY: run.phase(HIGH_KEY), LOW_KEY: run.phase(LOW_KEY)}
     n2 = sum(run.counts[lab] for lab in labs.values())
     n1 = {k: int(rec["n_pixels_hires"][str(lab)]) for k, lab in labs.items()}

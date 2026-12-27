@@ -40,8 +40,8 @@ def style(defaults: dict, overrides: dict) -> types.SimpleNamespace:
     return types.SimpleNamespace(**{**defaults, **overrides})
 
 
-def save(fig, base: Path, rc: dict | None = None, **savefig_kw) -> None:
-    """Write base.pdf and base.png at 300 dpi on white, then close fig.
+def save(fig, base: Path, rc: dict | None = None, *, close: bool = True, **savefig_kw) -> None:
+    """Write base.pdf and base.png at 300 dpi on white, then close fig unless close=False.
     rc: matplotlib rc params in force while saving (a stage module's SAVE_RC)."""
     import matplotlib.pyplot as plt
 
@@ -50,7 +50,8 @@ def save(fig, base: Path, rc: dict | None = None, **savefig_kw) -> None:
     with plt.rc_context(rc or {}):
         fig.savefig(base.with_suffix(".pdf"), **kw)
         fig.savefig(base.with_suffix(".png"), **kw)
-    plt.close(fig)
+    if close:
+        plt.close(fig)
 
 
 def pixel_hash(png: Path) -> str:

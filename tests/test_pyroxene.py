@@ -52,3 +52,21 @@ def test_cli_pyroxene_without_eds_exits_2(synth_h5, tmp_path, capsys):
     args = ["pyroxene", "--h5", str(synth_h5), "--out", str(tmp_path), "--data", str(tmp_path / "none")]
     assert cli.main(args) == 2
     assert "elemental PNG directory" in capsys.readouterr().err
+
+
+def test_crops_negative_start_is_clamped(synth_h5, synth_eds):
+    with Run.open(synth_h5) as run:
+        d = pyroxene.load_1x(run, DataPaths(eds_dir=synth_eds))
+        h, w = d["labels"].shape
+        (r0, r1, c0, c1), _ = pyroxene._crops(run, d, (-10, 40, -5, w + 100))
+    assert (r0, r1, c0, c1) == (0, min(40, h), 0, w)
+
+
+def test_crops_off_map_window_raises(synth_h5, synth_eds):
+    with Run.open(synth_h5) as run:
+        d = pyroxene.load_1x(run, DataPaths(eds_dir=synth_eds))
+        h, w = d["labels"].shape
+        with pytest.raises(ValueError, match="crops window"):
+            pyroxene._crops(run, d, (h + 10, h + 50, 0, 20))
+        with pytest.raises(ValueError, match="crops window"):
+            pyroxene.analyze(run, DataPaths(eds_dir=synth_eds), crops=(-30, -5, 0, 20))

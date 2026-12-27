@@ -51,6 +51,14 @@ def test_save_writes_pdf_and_png_and_closes(tmp_path):
     assert not plt.fignum_exists(fig.number)
 
 
+def test_save_close_false_keeps_figure_open(tmp_path):
+    fig = plt.figure()
+    render.save(fig, tmp_path / "f", close=False)
+    assert (tmp_path / "f.png").stat().st_size > 0
+    assert plt.fignum_exists(fig.number)
+    plt.close(fig)
+
+
 def test_pixel_hash_ignores_metadata(tmp_path):
     arr = np.random.default_rng(0).integers(0, 255, (4, 5, 4), dtype=np.uint8)
     a, b = tmp_path / "a.png", tmp_path / "b.png"
