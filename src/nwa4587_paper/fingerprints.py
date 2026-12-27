@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
@@ -13,6 +14,7 @@ from matplotlib.ticker import MultipleLocator  # noqa: E402
 
 from . import constants as C  # noqa: E402
 from . import numbers as N  # noqa: E402
+from . import render  # noqa: E402
 from .io import DataPaths, Run  # noqa: E402
 
 N.register({
@@ -23,16 +25,28 @@ N.register({
     "fingerprints.phases.*.std.*": N.Spec("float", tol=0.002, fmt="{:.3f}"),
 })
 
-N_COLS = 3
-FIG_WIDTH_IN = 17 / 2.54
-ROW_HEIGHT_IN = 1.30
-MARGIN_BOTTOM_IN = 0.60
-BAR_WIDTH = 0.70
 Y_TICK_STEP = 0.25
 Y_HEADROOM = 1.08
-TITLE_PT = 7
-TICK_PT = 6
-XLABEL_ROTATION = 50
+STYLE: dict[str, object] = {
+    "fig_w": 17 / 2.54,             # inches
+    "n_cols": 3,
+    "row_h": 1.30,                  # inches per row of panels
+    "margin_bottom": 0.60,          # inches
+    "bar_width": 0.70,
+    "title_pt": 7, "tick_pt": 6,
+    "xlabel_rotation": 50,
+}
+SAVE_KW: dict = {"bbox_inches": "tight", "pad_inches": 0.04}
+SAVE_RC: dict = {}                  # rc params while saving; this figure needs none
+
+
+@dataclass(frozen=True, eq=False)
+class Result:
+    numbers: dict
+    fps: dict[int, dict]            # label -> mean, std, n_pixels, area_pct (compute())
+    order: list[str]                # elements in plotting order
+    elements: list[str]             # elements in cube order, the index of mean and std
+    keys: dict[int, str]            # label -> phase key
 
 
 def compute(run: Run) -> dict[int, dict]:
@@ -70,13 +84,15 @@ def _pct_text(pct: float) -> str:
     return "<0.01"
 
 
-def _draw(run: Run, fps: dict[int, dict], order: list[str], path: Path) -> None:
-    elements = list(run.element_order)
-    idx = [elements.index(e) for e in order]
+def figure_fingerprints(result: Result, **style):
+    """Fig 2 as a Figure; style overrides any key of STYLE."""
+    s = render.style(STYLE, style)
+    fps, order = result.fps, result.order
+    idx = [result.elements.index(e) for e in order]
     labs = sorted(fps, key=lambda lab: (-fps[lab]["n_pixels"], lab))
-    n_rows = math.ceil(len(labs) / N_COLS)
-    fig_h = n_rows * ROW_HEIGHT_IN + MARGIN_BOTTOM_IN
-    fig, axes = plt.subplots(n_rows, N_COLS, figsize=(FIG_WIDTH_IN, fig_h), squeeze=False)
+    n_rows = math.ceil(len(labs) / s.n_cols)
+    fig_h = n_rows * s.row_h + s.margin_bottom
+    fig, axes = plt.subplots(n_rows, s.n_cols, figsize=(s.fig_w, fig_h), squeeze=False)
     x = np.arange(len(order))
     for i, ax in enumerate(axes.flat):
         if i >= len(labs):
@@ -84,37 +100,32 @@ def _draw(run: Run, fps: dict[int, dict], order: list[str], path: Path) -> None:
             continue
         fp = fps[labs[i]]
         mean, std = fp["mean"][idx], fp["std"][idx]
-        ax.bar(x, mean, width=BAR_WIDTH, color=C.FIG2_BAR_COLOR, edgecolor=C.FIG2_BAR_EDGE_COLOR,
+        ax.bar(x, mean, width=s.bar_width, color=C.FIG2_BAR_COLOR, edgecolor=C.FIG2_BAR_EDGE_COLOR,
                linewidth=0.4, yerr=std, error_kw={"ecolor": C.FIG2_ERROR_COLOR, "elinewidth": 0.45,
                                                   "capsize": 1.0})
-        key = run.keys[labs[i]]
+        key = result.keys[labs[i]]
         ax.set_title(f"{C.DISPLAY_NAMES.get(key, key)}  ({_pct_text(fp['area_pct'])})",
-                     fontsize=TITLE_PT, fontweight="bold", loc="left")
+                     fontsize=s.title_pt, fontweight="bold", loc="left")
         ax.yaxis.set_major_locator(MultipleLocator(Y_TICK_STEP))
         ax.set_ylim(0, min(1, Y_HEADROOM * float(np.max(mean + std))))
-        ax.tick_params(axis="y", labelsize=TICK_PT)
+        ax.tick_params(axis="y", labelsize=s.tick_pt)
         ax.set_xticks(x)
-        if i + N_COLS >= len(labs):
-            ax.set_xticklabels(order, rotation=XLABEL_ROTATION, ha="right", fontsize=TICK_PT)
+        if i + s.n_cols >= len(labs):
+            ax.set_xticklabels(order, rotation=s.xlabel_rotation, ha="right", fontsize=s.tick_pt)
         else:
             ax.set_xticklabels([])
-        if i % N_COLS == 0:
-            ax.set_ylabel("Mean intensity", fontsize=TICK_PT)
-    fig.subplots_adjust(left=0.07, right=0.98, bottom=MARGIN_BOTTOM_IN / fig_h, top=0.98,
+        if i % s.n_cols == 0:
+            ax.set_ylabel("Mean intensity", fontsize=s.tick_pt)
+    fig.subplots_adjust(left=0.07, right=0.98, bottom=s.margin_bottom / fig_h, top=0.98,
                         hspace=0.55, wspace=0.30)
-    for ext in ("pdf", "png"):
-        fig.savefig(path.with_suffix(f".{ext}"), dpi=300, bbox_inches="tight",
-                    facecolor="white", pad_inches=0.04)
-    plt.close(fig)
+    return fig
 
 
-def run(run: Run, out: Path, data: DataPaths) -> dict:
-    d = Path(out) / "figures"
-    d.mkdir(parents=True, exist_ok=True)
+def analyze(run: Run, data: DataPaths) -> Result:
     fps = compute(run)
-    order = element_order(fps, list(run.element_order))
-    _draw(run, fps, order, d / "fig2_fingerprints")
-    return {
+    elements = list(run.element_order)
+    order = element_order(fps, elements)
+    numbers = {
         "element_order": order,
         "phases": {run.keys[lab]: {
             "n_pixels": fp["n_pixels"], "area_pct": float(fp["area_pct"]),
@@ -122,3 +133,12 @@ def run(run: Run, out: Path, data: DataPaths) -> dict:
             "std": {e: float(v) for e, v in zip(run.element_order, fp["std"])},
         } for lab, fp in fps.items()},
     }
+    return Result(numbers=numbers, fps=fps, order=order, elements=elements, keys=dict(run.keys))
+
+
+def run(run: Run, out: Path, data: DataPaths) -> dict:
+    d = Path(out) / "figures"
+    d.mkdir(parents=True, exist_ok=True)
+    result = analyze(run, data)
+    render.save(figure_fingerprints(result), d / "fig2_fingerprints", rc=SAVE_RC, **SAVE_KW)
+    return result.numbers

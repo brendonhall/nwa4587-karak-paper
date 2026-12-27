@@ -1,6 +1,7 @@
 """Fig 1: the five-step workflow from the jet-RGB export to the named phases."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
@@ -25,17 +26,29 @@ FIG_NAME = "fig1_workflow"
 DENOISE_ELEMENT = C.FIG1_ELEMENT
 SCALAR_PERCENTILE = 99.5
 
-FIG_W = 17 / 2.54
-MARGIN, GAP = 0.06, 0.20
 N_PANELS = 5
-PANEL_W = (FIG_W - 2 * MARGIN - (N_PANELS - 1) * GAP) / N_PANELS
-TITLE_H, NOTE_H, LEGEND_H = 0.22, 0.16, 0.44
 MASKED_GREY = 0.95
-TITLE_PT, NOTE_PT, LEGEND_PT = 6.5, 5.5, 5.5
-ARROW_STYLE, ARROW_LW = "->,head_width=2.5,head_length=4", 1.1
-LEGEND_NCOL = 5
+ARROW_STYLE = "->,head_width=2.5,head_length=4"
+STYLE: dict[str, object] = {
+    "fig_w": 17 / 2.54,                 # inches; panel width follows from it
+    "margin": 0.06, "gap": 0.20,        # inches
+    "title_h": 0.22, "note_h": 0.16, "legend_h": 0.44,     # inches
+    "title_pt": 6.5, "note_pt": 5.5, "legend_pt": 5.5,
+    "arrow_lw": 1.1,
+    "legend_ncol": 5,
+}
+SAVE_KW: dict = {}
+SAVE_RC: dict = {}                  # rc params while saving; this figure needs none
 NOTE_TEXT = "colormap inversion: only for false-colour exports"
 TITLES = ("(a) Jet RGB input", "(b) Inverted scalar", "(c) Mask + denoise")
+
+
+@dataclass(frozen=True, eq=False)
+class Result:
+    numbers: dict
+    imgs: tuple[np.ndarray, ...]                # the five panels, (a) to (e)
+    n_clusters: int                             # clusters before the pyroxene split
+    legend: tuple[tuple[str, tuple | str], ...]  # (display name, colour), legend order
 
 
 def _jet_thumb(eds: Path, trim: int) -> np.ndarray:
@@ -82,41 +95,50 @@ def _legend_entries(run: Run) -> list[tuple[str, tuple | str]]:
              C.PALETTE.get(run.keys[lab], C.PALETTE_FALLBACK_COLOR)) for lab in order]
 
 
-def _draw(run: Run, imgs: list[np.ndarray], n_clusters: int, path: Path) -> None:
+def figure_workflow(result: Result, **style):
+    """Fig 1 as a Figure; style overrides any key of STYLE."""
+    s = render.style(STYLE, style)
+    panel_w = (s.fig_w - 2 * s.margin - (N_PANELS - 1) * s.gap) / N_PANELS
+    imgs = result.imgs
     h, w = imgs[1].shape[:2]
-    panel_h = PANEL_W * h / w
-    fig_h = MARGIN + TITLE_H + panel_h + NOTE_H + LEGEND_H + MARGIN
-    fig = plt.figure(figsize=(FIG_W, fig_h), facecolor="white")
-    titles = [*TITLES, f"(d) {n_clusters} clusters", "(e) Named phases"]
-    y0 = MARGIN + LEGEND_H + NOTE_H
+    panel_h = panel_w * h / w
+    fig_h = s.margin + s.title_h + panel_h + s.note_h + s.legend_h + s.margin
+    fig = plt.figure(figsize=(s.fig_w, fig_h), facecolor="white")
+    titles = [*TITLES, f"(d) {result.n_clusters} clusters", "(e) Named phases"]
+    y0 = s.margin + s.legend_h + s.note_h
     for i, (img, title) in enumerate(zip(imgs, titles)):
-        x0 = MARGIN + i * (PANEL_W + GAP)
-        ax = fig.add_axes([x0 / FIG_W, y0 / fig_h, PANEL_W / FIG_W, panel_h / fig_h])
+        x0 = s.margin + i * (panel_w + s.gap)
+        ax = fig.add_axes([x0 / s.fig_w, y0 / fig_h, panel_w / s.fig_w, panel_h / fig_h])
         ax.imshow(img, interpolation="nearest", aspect="auto")
         ax.set_xticks([])
         ax.set_yticks([])
-        ax.set_title(title, fontsize=TITLE_PT, fontweight="bold")
+        ax.set_title(title, fontsize=s.title_pt, fontweight="bold")
         if i < N_PANELS - 1:
             mid = y0 + panel_h / 2
-            xa, xb = x0 + PANEL_W, x0 + PANEL_W + GAP
-            fig.add_artist(FancyArrowPatch((xa / FIG_W, mid / fig_h), (xb / FIG_W, mid / fig_h),
+            xa, xb = x0 + panel_w, x0 + panel_w + s.gap
+            fig.add_artist(FancyArrowPatch((xa / s.fig_w, mid / fig_h), (xb / s.fig_w, mid / fig_h),
                                            transform=fig.transFigure, arrowstyle=ARROW_STYLE,
-                                           color=C.FIG1_ARROW_COLOR, linewidth=ARROW_LW))
-    fig.text((MARGIN + PANEL_W) / FIG_W, (MARGIN + LEGEND_H + NOTE_H / 2) / fig_h, NOTE_TEXT,
-             fontsize=NOTE_PT, style="italic", color=C.FIG1_NOTE_COLOR, ha="left", va="center")
-    handles = [Patch(color=c, label=name) for name, c in _legend_entries(run)]
-    fig.legend(handles=handles, loc="lower center", ncol=LEGEND_NCOL, fontsize=LEGEND_PT, frameon=False,
-               bbox_to_anchor=(0.5, MARGIN / fig_h))
-    for ext in ("pdf", "png"):
-        fig.savefig(path.with_suffix(f".{ext}"), dpi=300, facecolor="white")
-    plt.close(fig)
+                                           color=C.FIG1_ARROW_COLOR, linewidth=s.arrow_lw))
+    fig.text((s.margin + panel_w) / s.fig_w, (s.margin + s.legend_h + s.note_h / 2) / fig_h, NOTE_TEXT,
+             fontsize=s.note_pt, style="italic", color=C.FIG1_NOTE_COLOR, ha="left", va="center")
+    handles = [Patch(color=c, label=name) for name, c in result.legend]
+    fig.legend(handles=handles, loc="lower center", ncol=s.legend_ncol, fontsize=s.legend_pt, frameon=False,
+               bbox_to_anchor=(0.5, s.margin / fig_h))
+    return fig
+
+
+def analyze(run: Run, data: DataPaths) -> Result:
+    eds = require(data.eds_dir, "elemental PNG directory", "data --from PATH")
+    imgs, n_clusters = _panels(run, eds)
+    numbers = {"n_clusters_before_pyx": n_clusters,
+               "n_phases_final": sum(1 for lab in run.counts if lab >= 0)}
+    return Result(numbers=numbers, imgs=tuple(imgs), n_clusters=n_clusters,
+                  legend=tuple(_legend_entries(run)))
 
 
 def run(run: Run, out: Path, data: DataPaths) -> dict:
-    eds = require(data.eds_dir, "elemental PNG directory", "data --from PATH")
-    imgs, n_clusters = _panels(run, eds)
+    result = analyze(run, data)
     figs = Path(out) / "figures"
     figs.mkdir(parents=True, exist_ok=True)
-    _draw(run, imgs, n_clusters, figs / FIG_NAME)
-    return {"n_clusters_before_pyx": n_clusters,
-            "n_phases_final": sum(1 for lab in run.counts if lab >= 0)}
+    render.save(figure_workflow(result), figs / FIG_NAME, rc=SAVE_RC, **SAVE_KW)
+    return result.numbers
