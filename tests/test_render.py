@@ -1,5 +1,11 @@
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
+import pytest
 from matplotlib.colors import to_rgb
+from PIL import Image, PngImagePlugin
 
 from nwa4587_paper import constants as C, render
 
@@ -26,3 +32,34 @@ def test_bse_gray_clips_and_repeats():
     np.testing.assert_allclose(g[0, :, 0], [0.0, 0.25 / C.BSE_DISPLAY_MAX, 1.0])
     np.testing.assert_array_equal(g[..., 0], g[..., 1])
     np.testing.assert_array_equal(g[..., 0], g[..., 2])
+
+
+def test_style_merges_and_rejects_unknown():
+    s = render.style({"title_pt": 8, "width_in": 7.0}, {"title_pt": 10})
+    assert (s.title_pt, s.width_in) == (10, 7.0)
+    with pytest.raises(
+        TypeError, match="unknown style key 'titel_pt'; valid keys: title_pt, width_in"
+    ):
+        render.style({"title_pt": 8, "width_in": 7.0}, {"titel_pt": 10})
+
+
+def test_save_writes_pdf_and_png_and_closes(tmp_path):
+    fig = plt.figure()
+    render.save(fig, tmp_path / "f")
+    assert (tmp_path / "f.pdf").stat().st_size > 0
+    assert (tmp_path / "f.png").stat().st_size > 0
+    assert not plt.fignum_exists(fig.number)
+
+
+def test_pixel_hash_ignores_metadata(tmp_path):
+    arr = np.random.default_rng(0).integers(0, 255, (4, 5, 4), dtype=np.uint8)
+    a, b = tmp_path / "a.png", tmp_path / "b.png"
+    Image.fromarray(arr, "RGBA").save(a)
+    info = PngImagePlugin.PngInfo()
+    info.add_text("Software", "other")
+    Image.fromarray(arr, "RGBA").save(b, pnginfo=info)
+    assert a.read_bytes() != b.read_bytes()
+    assert render.pixel_hash(a) == render.pixel_hash(b)
+    arr[0, 0, 0] ^= 1
+    Image.fromarray(arr, "RGBA").save(tmp_path / "c.png")
+    assert render.pixel_hash(tmp_path / "c.png") != render.pixel_hash(a)
