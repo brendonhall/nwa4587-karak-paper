@@ -130,8 +130,8 @@ def pca_scores(run: Run) -> PCAResult:
     from karak.clustering.pca import fit_pca
     from karak.core_params import PCAConfig
 
-    n_used = int(run.attr("clusters", "n_pca_components_used"))
     cube = run.cube("normalized")
+    n_used = int(run.attr("clusters", "n_pca_components_used"))
     cfg = PCAConfig(n_components=None, subsample_fraction=None,
                     random_state=int(run.flow_param("pca", "random_state")))
     model, feats, _ = fit_pca(cube, run.mask, cfg)
@@ -157,13 +157,15 @@ def tile_summary(run: Run) -> list[dict]:
 
     from .io import resolve_min_tile_pixels
 
-    run._need_group("clusters/tiled")
-    hdb = {n["id"]: n["params"] for n in run.flow["nodes"]}["hdb"]
-    grid = compute_tile_grid(run.mineral_indices, run.geometry.shape_2x, int(hdb["tile_size"]),
-                             resolve_min_tile_pixels(hdb), log=False)
     t = run.node("clusters/tiled")
-    ids = t["tile_ids"][:]
-    cols = {k: t[f"tile_{k}"][:] for k in ("n_clusters", "n_noise", "n_new_phases", "deferred")}
+    min_px = resolve_min_tile_pixels(int(run.flow_param("hdb", "min_tile_pixels")),
+                                     int(run.flow_param("hdb", "min_cluster_size")))
+    grid = compute_tile_grid(run.mineral_indices, run.geometry.shape_2x,
+                             int(run.flow_param("hdb", "tile_size")), min_px, log=False)
+    ids = run.node("clusters/tiled/tile_ids")[:]
+    cols = {k: run.node(f"clusters/tiled/tile_{k}")[:] for k in ("n_clusters", "n_noise", "n_new_phases")}
+    if "tile_deferred" in t:     # karak before 2026-10-07 did not store it
+        cols["deferred"] = t["tile_deferred"][:]
     where = {int(i): j for j, i in enumerate(ids)}
     out = []
     for g in grid:
@@ -171,9 +173,35 @@ def tile_summary(run: Run) -> list[dict]:
         rec = {"id": int(g.tile_id), "row0": int(g.row_start), "col0": int(g.col_start),
                "height": int(g.row_end - g.row_start), "width": int(g.col_end - g.col_start),
                "n_pixels": int(len(g.pixel_indices))}
-        rec.update({k: (v[j].item() if j is not None else None) for k, v in cols.items()})
+        rec.update({k: (cols[k][j].item() if k in cols and j is not None else None)
+                    for k in ("n_clusters", "n_noise", "n_new_phases", "deferred")})
         out.append(rec)
     return out
+
+
+def noise_share(run: Run) -> dict:
+    """Noise pixels and their share of the mineral pixels, before and after the cleanup.
+
+    The raw HDBSCAN labels mark noise as -1 and the cleaned labels mark it as -1 too. Both
+    maps are read inside the mask, where -2 (outside the mask) does not occur.
+    """
+    n = int(run.mask.sum())
+    raw = int((run.raw_labels[run.mask] == -1).sum())
+    clean = int((run.labels[run.mask] == -1).sum())
+    return {"noise pixels, raw labels": raw, "noise pixels, cleaned labels": clean,
+            "raw share (%)": 100.0 * raw / n if n else 0.0,
+            "cleaned share (%)": 100.0 * clean / n if n else 0.0}
+
+
+def normalization_table(run: Run) -> dict[str, dict]:
+    """Per channel: denoised mean and std, the means and stds karak stored, and the normalized mean and std."""
+    dn = channel_stats(run, "denoised")
+    norm = channel_stats(run, "normalized")
+    means, stds = run.node("normalized/means")[:], run.node("normalized/stds")[:]
+    return {el: {"denoised mean": dn[el]["mean"], "stored mean": float(means[k]),
+                 "denoised std": dn[el]["std"], "stored std": float(stds[k]),
+                 "normalized mean": norm[el]["mean"], "normalized std": norm[el]["std"]}
+            for k, el in enumerate(run.element_order)}
 
 
 def show_tiles(run: Run, **style) -> Figure:
@@ -181,8 +209,8 @@ def show_tiles(run: Run, **style) -> Figure:
     s = render.style(TILES_STYLE, style)
     tiles = tile_summary(run)
     h, w = run.geometry.shape_2x
-    step = max(1, max(h, w) // int(s.max_px))
-    img = render.colorize(run.labels[::step, ::step], run.keys)
+    view, _ = _thin(run.labels, int(s.max_px))
+    img = render.colorize(view, run.keys)
     fig, ax = plt.subplots(figsize=(s.fig_w, s.fig_w * h / w))
     ax.imshow(img, interpolation="nearest", extent=(0, w, h, 0))
     for t in tiles:
@@ -206,7 +234,7 @@ def show_tile(run: Run, tile_id: int, **style) -> Figure:
     raw = run.raw_labels[sl]
     cmap = plt.get_cmap("tab20")
     raw_rgb = np.ones(raw.shape + (3,))
-    raw_rgb[raw == -1] = plt.matplotlib.colors.to_rgb(s.noise_color)
+    raw_rgb[raw == -1] = to_rgb(s.noise_color)
     for lab in np.unique(raw[raw >= 0]):
         raw_rgb[raw == lab] = cmap(int(lab) % 20)[:3]
     fig, axes = plt.subplots(1, 3, figsize=(3 * s.panel_w, s.panel_h), squeeze=False)
@@ -459,9 +487,10 @@ def rerun_denoise(run: Run, window: Window | str, **params) -> tuple[np.ndarray,
     bad = [k for k in params if k not in fields]
     if bad:
         raise TypeError(f"unknown denoise parameter '{bad[0]}'; valid parameters: {', '.join(fields)}")
-    cfg = DenoiseConfig(**{**{k: run.flow_param("dn", k) for k in fields}, **params})
+    cfg = DenoiseConfig(**{**{k: run.flow_param("dn", k) for k in fields if k not in params}, **params})
     rs, cs = crop(run, window)
-    raw = run.cube("raw", (rs, cs))
+    order = list(run.element_order)
+    raw = run.cube("raw", (rs, cs), order)
     stored = run.cube("denoised", (rs, cs))
     new = np.asarray(denoise_cube(raw, run.mask[rs, cs], cfg, workers=1), np.float32)
     return raw, stored, new

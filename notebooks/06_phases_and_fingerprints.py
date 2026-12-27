@@ -27,8 +27,7 @@ from nwa4587_paper.io import Run
 cfg = notebooks.config(); run = Run.open(cfg.h5)
 
 # %%
-notebooks.table({"fp.similarity_threshold": run.flow_param("fp", "similarity_threshold"),
-                 "fp.accumulate": run.flow_param("fp", "accumulate")})
+notebooks.settings(run, [("fp", "similarity_threshold"), ("fp", "accumulate")])
 
 # %% [markdown]
 # ## The named phase map

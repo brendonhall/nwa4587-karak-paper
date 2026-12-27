@@ -21,7 +21,7 @@
 from IPython.display import Markdown, display
 
 from nwa4587_paper import explore, notebooks
-from nwa4587_paper.io import Run
+from nwa4587_paper.io import MissingInput, Run
 
 cfg = notebooks.config(); run = Run.open(cfg.h5)
 
@@ -53,20 +53,25 @@ for node_id in run.split_node_ids:
 # the flow's rule. Edit a value in it, for example raise a threshold, and run the next cell.
 
 # %%
-NODE = next(n for n in run.split_node_ids if run.split_record(n)["stage"] == "split_threshold")
-RULE = run.flow_param(NODE, "rule")
-print(NODE, RULE)
+NODE = RULE = notebooks.unavailable("rerun")
+with notebooks.guard("rerun"):
+    NODE = next((n for n in run.split_node_ids if run.split_record(n)["stage"] == "split_threshold"), None)
+    if NODE is None:
+        raise MissingInput("this flow has no split_threshold node")
+    RULE = run.flow_param(NODE, "rule")
+    print(NODE, RULE)
 
 # %%
-stored, new = explore.rerun_split(run, NODE, WINDOW, rule=RULE)
-print(f"{int((stored != new).sum())} pixels in the window change label")
-display(explore.show_before_after(stored, new, ("stored labels", f"rerun: {RULE}")))
+with notebooks.guard("rerun"):
+    stored, new = explore.rerun_split(run, NODE, WINDOW, rule=RULE)
+    print(f"{int((stored != new).sum())} pixels in the window change label")
+    display(explore.show_before_after(stored, new, ("stored labels", f"rerun: {RULE}")))
 
 # %% [markdown]
 # ## Checks
 
 # %%
 # Checks: the after-map of the last split is the cleaned label map
-assert view.node_id == run.split_node_ids[-1]
+view = explore.split_view(run, run.split_node_ids[-1], cfg.data)
 assert (view.after == run.labels).all()
 assert set(map(int, view.after[view.moved])) <= {int(x) for x in view.record["new_labels"]}

@@ -145,7 +145,7 @@ def _write_tiled(c: h5py.Group, flow: dict, pre: np.ndarray, rows: np.ndarray, c
     from karak.clustering.tiling import compute_tile_grid
 
     params = {n["id"]: n["params"] for n in flow["nodes"]}["hdb"]
-    min_px = resolve_min_tile_pixels(params)
+    min_px = resolve_min_tile_pixels(params["min_tile_pixels"], params["min_cluster_size"])
     idx = np.stack([rows, cols], 1).astype(np.int32)
     grid = compute_tile_grid(idx, (H2, W2), params["tile_size"], min_px, log=False)
     pre_labels = pre[rows, cols]

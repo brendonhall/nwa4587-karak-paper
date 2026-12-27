@@ -26,10 +26,9 @@ from nwa4587_paper.io import Run
 cfg = notebooks.config(); run = Run.open(cfg.h5)
 
 # %%
-notebooks.table({f"{node}.{k}": run.flow_param(node, k) for node, k in
-                 [("hdb", "tile_size"), ("hdb", "min_cluster_size"), ("hdb", "min_samples"),
-                  ("hdb", "merge_threshold"), ("rare", "min_cluster_size"), ("rare", "merge_threshold"),
-                  ("knn", "k")]})
+notebooks.settings(run, [("hdb", "tile_size"), ("hdb", "min_cluster_size"), ("hdb", "min_samples"),
+                         ("hdb", "merge_threshold"), ("rare", "min_cluster_size"),
+                         ("rare", "merge_threshold"), ("knn", "k")])
 
 # %% [markdown]
 # ## The tile grid
@@ -69,11 +68,10 @@ with notebooks.guard("tile"):
 # cleaned labels. Both maps are read inside the mineral mask.
 
 # %%
-noise_raw = int((run.raw_labels[run.mask] == -1).sum())
-noise_clean = int((run.labels[run.mask] == -1).sum())
-notebooks.table({"noise pixels, raw labels": noise_raw, "noise pixels, cleaned labels": noise_clean,
-                 "raw share (%)": 100 * noise_raw / run.n_mineral_pixels,
-                 "cleaned share (%)": 100 * noise_clean / run.n_mineral_pixels})
+noise = notebooks.unavailable("noise")
+with notebooks.guard("noise"):
+    noise = explore.noise_share(run)
+    display(notebooks.table(noise))
 
 # %% [markdown]
 # ## Membership probability
@@ -88,6 +86,6 @@ display(explore.show_maps({"membership probability": run.probabilities}, cmap="m
 
 # %%
 # Checks: every mineral pixel lies in one tile, and the cleanup removed noise
-assert noise_clean < noise_raw
 with notebooks.guard("checks"):
+    assert noise["noise pixels, cleaned labels"] < noise["noise pixels, raw labels"]
     assert sum(t["n_pixels"] for t in tiles) == run.n_mineral_pixels

@@ -1,3 +1,4 @@
+import json
 import shutil
 
 import h5py
@@ -84,9 +85,9 @@ def test_missing_group_names_the_group(tmp_path, synth_h5):
     sub.mkdir()
     r = _without(synth_h5, sub, "clusters/tiled")
     with r:
-        with pytest.raises(MissingInput, match="no 'clusters/tiled' group"):
+        with pytest.raises(MissingInput, match="'clusters/tiled'"):
             explore.tile_summary(r)
-        with pytest.raises(MissingInput, match="no 'clusters/tiled' group"):
+        with pytest.raises(MissingInput, match="'clusters/tiled'"):
             explore.show_tiles(r)
 
 
@@ -252,3 +253,65 @@ def test_show_phase_map_legend_lists_the_phases_in_view(run):
     plt.close("all")
     with pytest.raises(ValueError, match="scale"):
         explore.show_phase_map(run, scale="3x")
+
+
+def test_tile_summary_on_a_file_without_accumulate_or_deferred(old_flow_h5):
+    with Run.open(old_flow_h5) as r:
+        t = explore.tile_summary(r)
+        assert sum(x["n_pixels"] for x in t) == r.n_mineral_pixels
+        assert all(x["deferred"] is None for x in t) and all(x["n_clusters"] is not None for x in t)
+        explore.show_tiles(r)
+        plt.close("all")
+
+
+def test_tile_summary_missing_dataset_is_missing_input(tmp_path, synth_h5):
+    p = tmp_path / "c.h5"
+    shutil.copy(synth_h5, p)
+    with h5py.File(p, "a") as f:
+        del f["clusters/tiled/tile_n_noise"]
+    with Run.open(p) as r, pytest.raises(MissingInput, match="tile_n_noise"):
+        explore.tile_summary(r)
+
+
+def test_noise_share_counts_inside_the_mask(run):
+    n = explore.noise_share(run)
+    raw = int((run.raw_labels[run.mask] == -1).sum())
+    assert n["noise pixels, raw labels"] == raw
+    assert n["noise pixels, cleaned labels"] == int((run.labels[run.mask] == -1).sum())
+    assert n["raw share (%)"] == pytest.approx(100 * raw / run.n_mineral_pixels)
+    assert n["cleaned share (%)"] < n["raw share (%)"]
+
+
+def test_normalization_table_pairs_stored_and_measured_statistics(run):
+    t = explore.normalization_table(run)
+    assert list(t) == list(run.element_order)
+    el = run.element_order[0]
+    assert t[el]["stored mean"] == pytest.approx(float(run.node("normalized/means")[0]))
+    assert abs(t[el]["normalized mean"]) < 1e-3
+
+
+def test_rerun_denoise_keeps_the_denoised_channel_order(tmp_path, synth_h5):
+    p = tmp_path / "order.h5"
+    shutil.copy(synth_h5, p)
+    with h5py.File(p, "a") as f:
+        f["raw"].attrs["element_names"] = json.dumps(list(reversed(json.loads(f["raw"].attrs["element_names"]))))
+    with Run.open(p) as r:
+        raw, stored, _ = explore.rerun_denoise(r, (0, 0, 32, 32))
+        for k, el in enumerate(r.element_order):
+            np.testing.assert_array_equal(raw[:, :, k], r.raw_channel(el)[:32, :32])
+
+
+def test_rerun_denoise_needs_only_the_flow_params_it_does_not_override(run):
+    run.__dict__["flow"] = {"nodes": [{"id": "dn", "params": {"sigma_spatial": 1.0}}]}
+    with pytest.raises(MissingInput, match="no param"):
+        explore.rerun_denoise(run, (0, 0, 32, 32))
+
+
+def test_pca_scores_names_the_normalized_group_first(tmp_path, synth_h5):
+    p = tmp_path / "bare.h5"
+    shutil.copy(synth_h5, p)
+    with h5py.File(p, "a") as f:
+        del f["normalized"]
+        del f["clusters"].attrs["n_pca_components_used"]
+    with Run.open(p) as r, pytest.raises(MissingInput, match="no 'normalized' group"):
+        explore.pca_scores(r)

@@ -114,3 +114,17 @@ def test_raw_labels_and_probabilities_images(synth_h5):
         assert (run.raw_labels[run.mask] == -1).any()
         assert np.isnan(run.probabilities[~run.mask]).all()
         assert np.isfinite(run.probabilities[run.mask]).all()
+
+
+def test_resolve_min_tile_pixels_uses_two_fields():
+    from nwa4587_paper.io import resolve_min_tile_pixels
+
+    assert resolve_min_tile_pixels(0, 50) == 100       # a stored 0 means null: twice min_cluster_size
+    assert resolve_min_tile_pixels(333, 50) == 333
+
+
+def test_cube_unknown_element_lists_the_valid_names(synth_h5):
+    with Run.open(synth_h5) as run:
+        for stage in ("raw", "denoised", "normalized"):
+            with pytest.raises(ValueError, match=r"unknown element 'Yb' for stage .*valid elements: Ca"):
+                run.cube(stage, None, ["Yb"])

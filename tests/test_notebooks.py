@@ -105,7 +105,7 @@ def test_old_file_skips_missing_groups(synth_tree, tmp_path):
     html = notebooks.execute(["02", "03", "04"], old, synth_tree / "data", tmp_path, (19, 51))
     for path in html:
         text = path.read_text()
-        assert "skipped (" in text and "has no" in text, path.name
+        assert "skipped (" in text and ("has no" in text or "not found" in text), path.name
         assert "Traceback" not in text
 
 
@@ -205,3 +205,30 @@ def test_notebooks_hold_no_logic(stem):
     md = "\n".join(c.source for c in nb.read(path).cells if c.cell_type == "markdown")
     assert "—" not in md                    # no em dashes in the prose
     assert cells[-1].lstrip().startswith(("# Checks", "assert", "with notebooks.guard")), cells[-1]
+
+
+def test_settings_shows_absent_for_a_missing_param(synth_h5):
+    with Run.open(synth_h5) as run:
+        t = notebooks.settings(run, [("nrm", "method"), ("nrm", "no_such_param"), ("no_node", "x")])
+    assert t.rows[0][1] != "absent" and t.rows[1] == ["nrm.no_such_param", "absent"] \
+        and t.rows[2] == ["no_node.x", "absent"]
+
+
+def test_old_flow_file_runs_notebooks_without_a_traceback(old_flow_h5, synth_tree, tmp_path):
+    html = notebooks.execute(["02", "04", "06"], old_flow_h5, synth_tree / "data", tmp_path, (19, 51))
+    for path in html:
+        assert "Traceback" not in path.read_text(), path.name
+
+
+@pytest.mark.parametrize("exc_name", ["CellTimeoutError", "DeadKernelError"])
+def test_timeout_and_dead_kernel_become_notebook_errors(exc_name, tmp_path, monkeypatch, synth_tree):
+    import nbclient
+    from nbclient import exceptions
+
+    def boom(self, *a, **kw):
+        raise getattr(exceptions, exc_name)("stalled")
+
+    monkeypatch.setattr(nbclient.NotebookClient, "execute", boom)
+    monkeypatch.setattr(notebooks, "NOTEBOOK_DIR", _one_notebook(tmp_path, "# %%\nx = 1\n"))
+    with pytest.raises(notebooks.NotebookError, match="01_try"):
+        notebooks.execute(None, synth_tree / "results/paperflow.h5", synth_tree / "data", tmp_path, None)

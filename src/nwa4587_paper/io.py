@@ -238,13 +238,26 @@ class Run:
         rs, cs = window if window is not None else (slice(None), slice(None))
         if stage == "raw":
             order = [str(x) for x in json.loads(self.attr("raw", "element_names"))]
-            names = elements or order
-            return np.stack([self.node(f"raw/{e}")[rs, cs].astype(np.float32) for e in names], axis=2)
-        raw = self.attr(stage, "element_order")
-        order = json.loads(raw) if isinstance(raw, str) else [str(x) for x in raw]
+        else:
+            raw = self.attr(stage, "element_order")
+            order = json.loads(raw) if isinstance(raw, str) else [str(x) for x in raw]
         names = elements or order
-        ds = self.node(f"{stage}/cube")
-        return np.stack([ds[rs, cs, order.index(e)].astype(np.float32) for e in names], axis=2)
+        unknown = [e for e in names if e not in order]
+        if unknown:
+            raise ValueError(f"unknown element '{unknown[0]}' for stage '{stage}'; "
+                             f"valid elements: {', '.join(order)}")
+        if stage == "raw":
+            dsets = [self.node(f"raw/{e}") for e in names]
+            parts = [lambda k, d=d: d[rs, cs] for d in dsets]
+        else:
+            ds = self.node(f"{stage}/cube")
+            parts = [lambda k, e=e: ds[rs, cs, order.index(e)] for e in names]
+        first = parts[0](0)
+        out = np.empty(first.shape + (len(names),), np.float32)
+        out[:, :, 0] = first
+        for k in range(1, len(names)):
+            out[:, :, k] = parts[k](k)
+        return out
 
     @cached_property
     def raw_labels(self) -> np.ndarray:
@@ -315,18 +328,15 @@ def load_bse_1x(eds_dir: Path, header_trim_px: int) -> np.ndarray:
     return arr[header_trim_px:, :]
 
 
-def resolve_min_tile_pixels(hdb_params: dict) -> int:
-    """The tile-size floor karak uses for the ``hdb`` node params.
+def resolve_min_tile_pixels(min_tile_pixels: int, min_cluster_size: int) -> int:
+    """The tile-size floor karak uses. A flow stores a null `min_tile_pixels` as 0.
 
-    A flow stores None as 0. The rule itself stays in karak.
+    The rule stays in karak. Its function reads only these two fields, so two small
+    stand-ins carry them.
     """
-    from karak.core_params import HDBSCANConfig, TiledConfig
+    from types import SimpleNamespace
+
     from karak.clustering.tiling import resolve_min_tile_pixels as karak_resolve
 
-    p = hdb_params
-    tiled = TiledConfig(tile_size=p["tile_size"], merge_threshold=p["merge_threshold"],
-                        min_tile_pixels=p["min_tile_pixels"] or None,
-                        min_clusters_per_tile=p["min_clusters_per_tile"], accumulate=p["accumulate"])
-    hdb = HDBSCANConfig(min_cluster_size=p["min_cluster_size"], min_samples=p["min_samples"] or None,
-                        subsample_n=p["subsample_n"] or None, random_state=p["random_state"])
-    return karak_resolve(tiled, hdb)
+    return karak_resolve(SimpleNamespace(min_tile_pixels=min_tile_pixels or None),
+                         SimpleNamespace(min_cluster_size=min_cluster_size))

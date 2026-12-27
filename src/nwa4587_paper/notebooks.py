@@ -112,6 +112,17 @@ def unavailable(label: str) -> Unavailable:
     return Unavailable(label)
 
 
+def settings(run: Run, params: list[tuple[str, str]]) -> "Table":
+    """A table of `node.param` values from the flow. A param the flow lacks shows as 'absent'."""
+    rows = {}
+    for node, name in params:
+        try:
+            rows[f"{node}.{name}"] = run.flow_param(node, name)
+        except MissingInput:
+            rows[f"{node}.{name}"] = "absent"
+    return table(rows)
+
+
 def window(run: Run, name: str) -> str | None:
     """The named window of `constants.WINDOWS`, or None (the whole image) when that window lies
     outside this file's image, as it does on the small synthetic file."""
@@ -222,6 +233,23 @@ def _failure(stem: str, nb) -> NotebookError | None:
     return None
 
 
+def _stalled(stem: str, nb, e: Exception) -> NotebookError:
+    """A NotebookError for a timeout or a dead kernel, with the last cell that ran when it is known."""
+    k, first = 0, ""
+    code = [c for c in nb.cells if c.cell_type == "code"]
+    for k, cell in enumerate(code, 1):
+        if not cell.get("execution_count") and not cell.get("outputs"):
+            first = next((ln.strip() for ln in cell.source.splitlines() if ln.strip()), "")
+            break
+    else:
+        k = 0
+    kind = "timed out" if "Timeout" in type(e).__name__ else "kernel died"
+    detail = f"{kind} ({str(e).splitlines()[0] if str(e) else type(e).__name__})"
+    if k == 0:
+        return NotebookError(stem, 0, "cell unknown", detail)
+    return NotebookError(stem, k, first, detail)
+
+
 def execute(only: list[str] | None, h5, data_dir, out, tima_offset,
             report: Callable[[Path], None] | None = None) -> list[Path]:
     """Run the selected notebooks and write `out/notebooks/<stem>.html` for each.
@@ -230,7 +258,7 @@ def execute(only: list[str] | None, h5, data_dir, out, tima_offset,
     try:
         import jupytext
         import nbclient
-        from nbclient.exceptions import CellExecutionError
+        from nbclient.exceptions import CellExecutionError, CellTimeoutError, DeadKernelError
         from nbconvert import HTMLExporter
     except ImportError as e:
         raise MissingInput(f"notebook packages not installed ({e}); {INSTALL_HINT}") from None
@@ -252,6 +280,8 @@ def execute(only: list[str] | None, h5, data_dir, out, tima_offset,
             if err is None:
                 raise
             raise err from None
+        except (CellTimeoutError, DeadKernelError) as e:
+            raise _stalled(path.stem, nb, e) from None
         body, _ = HTMLExporter().from_notebook_node(nb)
         target = dest / f"{path.stem}.html"
         target.write_text(body, encoding="utf-8")

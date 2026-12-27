@@ -34,3 +34,28 @@ def synth_tree(tmp_path_factory):
     root = tmp_path_factory.mktemp("tree")
     assert cli.main(["synth", str(root)]) == 0
     return root
+
+
+def make_old_flow(src, dst):
+    """Copy a synthetic h5 and strip what karak before 2026-10-07 did not write: the accumulate
+    params of hdb, nrm and fp, and clusters/tiled/tile_deferred."""
+    import json
+    import shutil
+
+    import h5py
+
+    shutil.copy(src, dst)
+    with h5py.File(dst, "a") as f:
+        flow = json.loads(f.attrs["pipeline_config"]) if str(f.attrs["pipeline_config"]).lstrip().startswith("{") \
+            else __import__("yaml").safe_load(f.attrs["pipeline_config"])
+        for node in flow["nodes"]:
+            if node["id"] in ("hdb", "nrm", "fp"):
+                node["params"].pop("accumulate", None)
+        f.attrs["pipeline_config"] = json.dumps(flow)
+        del f["clusters/tiled/tile_deferred"]
+    return dst
+
+
+@pytest.fixture
+def old_flow_h5(synth_h5, tmp_path):
+    return make_old_flow(synth_h5, tmp_path / "old_flow.h5")
