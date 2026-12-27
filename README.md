@@ -61,6 +61,21 @@ The TIMA phase raster comes from TESCAN under a separate agreement. It is option
 Put it at `data/tima/phases.png` to make Figs 3 to 5 and Tables 3 and 4.
 Without it, `paper figures` skips the TIMA stage and the other stages run.
 
+## Using the figure functions
+
+Each stage module (`workflow`, `fingerprints`, `tima`, `xenotime`, `pyroxene`, `lamellae`) has two public functions. `analyze(run, data, ...)` computes a `Result`. `figure_*(result, **style)` draws a matplotlib `Figure` from it. Each module also holds a `STYLE` dict of defaults, and `SAVE_KW` and `SAVE_RC` for saving. `figures.FIGURES` maps `fig1` to `fig8` to `(stage, function, stem)`. Crop windows are `analyze` keywords: `tima.analyze(..., fig5_window=None)`, `xenotime.analyze(..., pad=80)`, `pyroxene.analyze(..., crops=None)`, `lamellae.analyze(..., window=800)`.
+
+```python
+from pathlib import Path
+from nwa4587_paper import lamellae, render
+from nwa4587_paper.io import DataPaths, Run
+
+run = Run.open("results/paperflow.h5")
+result = lamellae.analyze(run, DataPaths(), window=800)
+fig = lamellae.figure_lamellae(result, title_pt=9)   # override one STYLE default
+render.save(fig, Path("fig8_custom"), rc=lamellae.SAVE_RC, **lamellae.SAVE_KW)
+```
+
 ## The numbers bridge
 
 Each stage writes `results/numbers/<stage>.json`. `paper numbers` merges them into
