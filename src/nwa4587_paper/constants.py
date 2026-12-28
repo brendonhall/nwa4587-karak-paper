@@ -190,6 +190,19 @@ FIG5_WINDOW_XY: tuple[int, int] | None = (1700, 3500)   # frozen 2026-10-17 from
 XENOTIME_KEY = "Xenotime"
 XENOTIME_PAD_PX_2X = 80
 XENOTIME_CONTOUR_COLOR = "#FFD700"      # the xenotime outline on the BSE panel
+# Named crop windows for `explore`: (row0, col0, height, width) in working (2x) pixels.
+# Fig 5: FIG5_WINDOW_XY and FIG5_WINDOW_SIZE are x, y and side in the aligned TIMA frame, which
+# starts at karak 1x column 0 and row 0 (TIMA_DX and TIMA_DY are positive, so the karak crop
+# begins at the origin). The 1x window rows 3500 to 4020 and columns 1700 to 2220 become 2x
+# by dividing by the 1x to 2x ratio, 2 in the paper run.
+_FIG5_RATIO = 2
+# Fig 6: the xenotime window roi_2x in expected/numbers.json, [3328, 3465, 3509, 3646] as
+# row0, col0, row1, col1.
+WINDOWS: dict[str, tuple[int, int, int, int]] = {
+    "pyroxene": (FIG5_WINDOW_XY[1] // _FIG5_RATIO, FIG5_WINDOW_XY[0] // _FIG5_RATIO,
+                 FIG5_WINDOW_SIZE // _FIG5_RATIO, FIG5_WINDOW_SIZE // _FIG5_RATIO),
+    "xenotime": (3328, 3465, 3509 - 3328, 3646 - 3465),
+}
 FIG7_SUBSAMPLE_N = 80_000
 FIG7_SUBSAMPLE_SEED = 42
 FIG1_PNG_STRIDE = 16

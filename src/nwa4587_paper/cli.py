@@ -191,6 +191,18 @@ def cmd_all(args) -> int:
     return 0
 
 
+def cmd_notebooks(args) -> int:
+    from . import notebooks
+
+    try:
+        notebooks.execute(args.only, args.h5, args.data, args.out, args.tima_offset,
+                          report=lambda path: print(f"wrote {path}", flush=True))
+    except notebooks.NotebookError as e:
+        print(f"notebooks: {e}", file=sys.stderr)
+        return 6
+    return 0
+
+
 def _add_run_opts(p: argparse.ArgumentParser) -> None:
     p.add_argument("--workers", type=int, default=0)
     p.add_argument("extra", nargs="*", help="extra arguments for karak run, after --")
@@ -226,6 +238,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true")
     _add_run_opts(sp)
     sp.set_defaults(func=cmd_all)
+    sp = sub.add_parser("notebooks", help="execute the notebooks and write HTML under OUT/notebooks")
+    _add_common(sp)
+    sp.add_argument("--only", nargs="+", metavar="NN", default=None, help="notebook numbers, e.g. 01 03")
+    sp.set_defaults(func=cmd_notebooks)
     sp = sub.add_parser("synth", help="write synthetic data for a smoke run")
     sp.add_argument("dir")
     sp.set_defaults(func=cmd_synth)

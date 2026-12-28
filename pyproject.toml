@@ -26,6 +26,7 @@ karak = { git = "https://github.com/brendonhall/karak.git", rev = "7ccd7a7" }
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
+notebooks = ["jupyterlab>=4", "jupytext>=1.16", "nbconvert>=7", "nbclient>=0.10", "ipykernel>=6"]
 
 [build-system]
 requires = ["hatchling"]

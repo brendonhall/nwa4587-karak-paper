@@ -14,6 +14,7 @@ from matplotlib import colormaps
 from PIL import Image
 
 from . import constants as C
+from .io import resolve_min_tile_pixels
 
 H2, W2 = 64, 48
 RATIO = 2
@@ -29,9 +30,26 @@ SYNTH_NAMES: dict[int, str] = {
 }
 SYNTH_TIMA_DX = C.TIMA_DX - 1900
 SYNTH_TIMA_DY = C.TIMA_DY - 1000
-SYNTH_FLOW_YAML = yaml.safe_dump(
-    json.loads(files("nwa4587_paper").joinpath("data/paper_flow.json").read_text()),
-    sort_keys=False)
+SYNTH_TILE_SIZE = 32          # gives a 2 x 2 grid on the 64 x 48 image
+SYNTH_NOISE_SIGMA = 0.02
+SYNTH_OLIV_RULE = "Y > 0.4"   # only the olivine rows carry Y above 0.4 in the synthetic cube
+
+
+def _synth_flow() -> dict:
+    flow = json.loads(files("nwa4587_paper").joinpath("data/paper_flow.json").read_text())
+    for node in flow["nodes"]:
+        if node["id"] == "hdb":
+            node["params"]["tile_size"] = SYNTH_TILE_SIZE
+        if node["id"] == "oliv":
+            node["params"]["rule"] = SYNTH_OLIV_RULE
+        if node["id"] == "weath":
+            node["params"]["features"] = "Ca/(Ca+Mg),BSE,Y"
+        if node["id"] == "phos":
+            node["params"].update(features="Ca,Mg,Y", order_by="Ca")
+    return flow
+
+
+SYNTH_FLOW_YAML = yaml.safe_dump(_synth_flow(), sort_keys=False)
 
 
 def _base_labels() -> tuple[np.ndarray, np.ndarray]:
@@ -81,9 +99,9 @@ def final_labels() -> tuple[np.ndarray, np.ndarray, np.ndarray, list[dict]]:
     n = lambda lab, arr=img: int((arr == lab).sum())
     history = [
         {"stage": "split_threshold", "parent": 2, "new_labels": [11], "names": {"11": SYNTH_NAMES[11]},
-         "n_pixels": {"11": n(11)}, "method": "Fe-K > 0.6 & Ca < 0.10", "note": "synthetic"},
+         "n_pixels": {"11": n(11)}, "method": SYNTH_OLIV_RULE, "note": "synthetic"},
         {"stage": "split_gmm", "parent": 2, "new_labels": [12], "names": {"12": SYNTH_NAMES[12]},
-         "n_pixels": {"12": n(12)}, "method": "GMM 2-component on Ca/(Ca+Mg)+BSE+Fe-K", "note": "synthetic",
+         "n_pixels": {"12": n(12)}, "method": "GMM 2-component on Ca/(Ca+Mg)+BSE+Y", "note": "synthetic",
          "component_means": {"2": {"Ca/(Ca+Mg)": 0.43}, "12": {"Ca/(Ca+Mg)": 0.62}}},
         {"stage": "split_hires", "parent": 2, "new_labels": [13, 14],
          "names": {"13": SYNTH_NAMES[13], "14": SYNTH_NAMES[14]},
@@ -93,7 +111,7 @@ def final_labels() -> tuple[np.ndarray, np.ndarray, np.ndarray, list[dict]]:
          "component_means": {"14": {"Ca/(Ca+Mg)": 0.53}, "13": {"Ca/(Ca+Mg)": 0.31}}},
         {"stage": "split_gmm", "parent": 7, "new_labels": [15, 16],
          "names": {"15": SYNTH_NAMES[15], "16": SYNTH_NAMES[16]},
-         "n_pixels": {"15": n(15), "16": n(16)}, "method": "GMM 2-component on Cl+Na+Mg+F", "note": "synthetic"},
+         "n_pixels": {"15": n(15), "16": n(16)}, "method": "GMM 2-component on Ca+Mg+Y", "note": "synthetic"},
     ]
     return img, mask, hires, history
 
@@ -110,10 +128,52 @@ def _cube(img: np.ndarray) -> np.ndarray:
     p[:] = 0.02
     y[img == 10] = 0.9
     p[img == 10] = 0.9
+    y[img == 11] = 0.5
     return cube
 
 
+def _pca_variance_ratio(x: np.ndarray) -> np.ndarray:
+    """Full-rank explained-variance ratio of the rows of x."""
+    sv = np.linalg.svd(x - x.mean(0), compute_uv=False).astype(np.float64)
+    var = sv ** 2
+    return var / var.sum()
+
+
+def _write_tiled(c: h5py.Group, flow: dict, pre: np.ndarray, rows: np.ndarray, cols: np.ndarray,
+                 raw_labels: np.ndarray, norm_px: np.ndarray) -> None:
+    """clusters/tiled for the grid karak recomputes from the flow params."""
+    from karak.clustering.tiling import compute_tile_grid
+
+    params = {n["id"]: n["params"] for n in flow["nodes"]}["hdb"]
+    min_px = resolve_min_tile_pixels(params["min_tile_pixels"], params["min_cluster_size"])
+    idx = np.stack([rows, cols], 1).astype(np.int32)
+    grid = compute_tile_grid(idx, (H2, W2), params["tile_size"], min_px, log=False)
+    pre_labels = pre[rows, cols]
+    phase_ids = np.unique(pre_labels[pre_labels >= 0])
+    first = {int(p): next(t.tile_id for t in grid if (pre_labels[t.pixel_indices] == p).any())
+             for p in phase_ids}
+    t = c.create_group("tiled")
+    t.attrs.update({"n_tiles": len(grid), "n_phases": len(phase_ids),
+                    "n_major_phases": len(phase_ids), "n_rare_phases": 0})
+    tl = [pre_labels[g.pixel_indices] for g in grid]
+    t.create_dataset("tile_ids", data=np.array([g.tile_id for g in grid], np.int32))
+    t.create_dataset("tile_n_pixels", data=np.array([len(g.pixel_indices) for g in grid], np.int32))
+    t.create_dataset("tile_n_clusters", data=np.array([len(np.unique(x[x >= 0])) for x in tl], np.int32))
+    t.create_dataset("tile_n_noise", data=np.array(
+        [(raw_labels[g.pixel_indices] == -1).sum() for g in grid], np.int32))
+    t.create_dataset("tile_n_new_phases", data=np.array(
+        [sum(1 for v in first.values() if v == g.tile_id) for g in grid], np.int32))
+    t.create_dataset("tile_deferred", data=np.zeros(len(grid), bool))
+    t.create_dataset("phase_ids", data=phase_ids.astype(np.int32))
+    t.create_dataset("phase_n_pixels", data=np.array([(pre_labels == p).sum() for p in phase_ids], np.int32))
+    t.create_dataset("phase_fingerprints", data=np.stack(
+        [norm_px[pre_labels == p].mean(0) for p in phase_ids]).astype(np.float32))
+    t.create_dataset("phase_discovered_in_tile", data=np.array([first[int(p)] for p in phase_ids], np.int32))
+
+
 def write_synthetic_h5(path: Path) -> Path:
+    from karak.preprocessing.compositional import zscore_normalize
+
     img, mask, hires, history = final_labels()
     rows, cols = np.nonzero(mask)
     labels = img[rows, cols].astype(np.int32)
@@ -125,6 +185,17 @@ def write_synthetic_h5(path: Path) -> Path:
                        "pct": float(100 * (labels == k).sum() / labels.size),
                        "mean_prob": 1.0} for k in present}
     flow = yaml.safe_load(SYNTH_FLOW_YAML)
+    rng = np.random.default_rng(0)
+    noisy = np.clip(cube + rng.normal(0, SYNTH_NOISE_SIGMA, cube.shape), 0, 1).astype(np.float32)
+    norm, means, stds = zscore_normalize(cube, mask, accumulate="float64")
+    norm_px = norm[rows, cols]
+    ratio = _pca_variance_ratio(norm_px)
+    thr = {n["id"]: n["params"] for n in flow["nodes"]}["pca"]["variance_threshold"]
+    n_used = max(1, int(np.searchsorted(np.cumsum(ratio), thr - 1e-12) + 1))
+    raw_labels = labels.copy()
+    raw_labels[::50] = -1
+    probs = np.ones(labels.size, np.float32)
+    probs[raw_labels == -1] = 0.0
     refinement_types = ("name_phases", "split_threshold", "split_gmm", "split_hires")
     refinement_nodes = [{"id": n["id"], "type": n["type"], "params": n["params"]}
                         for n in flow["nodes"] if n["type"] in refinement_types]
@@ -139,7 +210,7 @@ def write_synthetic_h5(path: Path) -> Path:
         g.attrs.update({"element_names": json.dumps(ELEMENTS), "height": H2, "width": W2,
                         "n_elements": len(ELEMENTS)})
         for i, el in enumerate(ELEMENTS):
-            g.create_dataset(el, data=cube[:, :, i])
+            g.create_dataset(el, data=noisy[:, :, i])
         b = f.create_group("bse")
         b.attrs.update({"downsample_factor": RATIO, "original_shape": [H2, W2], "stored_shape": [H2, W2]})
         b.create_dataset("image", data=bse)
@@ -154,6 +225,12 @@ def write_synthetic_h5(path: Path) -> Path:
         d.attrs.update({"element_order": json.dumps(ELEMENTS), "method": "bilateral",
                         "sigma_color": "auto", "sigma_spatial": 1.0})
         d.create_dataset("cube", data=cube)
+        nz = f.create_group("normalized")
+        nz.attrs.update({"element_order": json.dumps(ELEMENTS), "method": "zscore",
+                         "n_elements": len(ELEMENTS)})
+        nz.create_dataset("cube", data=norm.astype(np.float32))
+        nz.create_dataset("means", data=means.astype(np.float32))
+        nz.create_dataset("stds", data=stds.astype(np.float32))
         c = f.create_group("clusters")
         c.attrs.update({
             "mineral_names": json.dumps({str(k): v for k, v in names.items()}),
@@ -162,17 +239,18 @@ def write_synthetic_h5(path: Path) -> Path:
             "cluster_config": yaml.safe_dump({"strategy": "tiled", "refinement_nodes": refinement_nodes},
                                              sort_keys=False),
             "clustering_strategy": "tiled", "n_clusters": len(counts), "n_mineral_pixels": int(labels.size),
-            "n_noise": 0, "n_pca_components_used": 3, "noise_pct": 0.0,
+            "n_noise": 0, "n_pca_components_used": n_used, "noise_pct": 0.0,
         })
         replaced = {rec["parent"] for rec in history}     # the real file has no name attr for replaced parents
         for k, v in SYNTH_NAMES.items():     # the real file stores one attribute per palette entry
             if k not in replaced:
                 c.attrs[f"cluster_{k}_name"] = v
         c.create_dataset("cleaned_labels", data=labels)
-        c.create_dataset("raw_labels", data=labels)
-        c.create_dataset("probabilities", data=np.ones(labels.size, np.float32))
+        c.create_dataset("raw_labels", data=raw_labels)
+        c.create_dataset("probabilities", data=probs)
         c.create_dataset("mineral_indices", data=np.stack([rows, cols], 1).astype(np.int32))
-        c.create_dataset("pca_variance_ratio", data=np.array([0.6, 0.3, 0.1]))
+        c.create_dataset("pca_variance_ratio", data=ratio)
+        _write_tiled(c, flow, _base_labels()[0], rows, cols, raw_labels, norm_px)
         s = c.create_group("subclustering")
         s.attrs["history"] = json.dumps(history)
         for i, rec in enumerate(history):

@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from nwa4587_paper.io import Run, phase_key, MissingPhase, load_channel_1x, find_png
+from nwa4587_paper import synth
 
 
 def test_phase_key():
@@ -73,7 +74,7 @@ def test_geometry_and_flow(synth_h5):
         assert g.shape_2x == (64, 48) and g.shape_1x == (128, 96)
         assert g.pixel_size_um_2x == 6.0
         assert run.flow["name"] == "paper"
-        assert run.flow_param("hdb", "tile_size") == 1024
+        assert run.flow_param("hdb", "tile_size") == synth.SYNTH_TILE_SIZE
         assert run.split_record("pyx")["component_means"]["14"]["Ca/(Ca+Mg)"] == 0.53
 
 
@@ -90,3 +91,40 @@ def test_keys_before_adds_pre_split_parents(synth_h5):
         assert kb[2] == "Pyroxene" and kb[7] == "Apatite"
         assert all(kb[k] == v for k, v in run.keys.items())
         assert 2 not in run.keys
+
+
+def test_cube_reads_slices_and_names_missing_groups(synth_h5):
+    with Run.open(synth_h5) as run:
+        els = run.element_order
+        h, w = run.mask.shape
+        win = (slice(2, 10), slice(3, 9))
+        for stage in ("raw", "denoised", "normalized"):
+            c = run.cube(stage, win, els[:2])
+            assert c.shape == (8, 6, 2) and c.dtype == np.float32
+        full = run.cube("denoised")
+        assert full.shape == (h, w, len(els))
+        np.testing.assert_array_equal(run.cube("denoised", win, [els[1]])[:, :, 0], full[win][:, :, 1])
+        with pytest.raises(ValueError):
+            run.cube("nope")
+
+
+def test_raw_labels_and_probabilities_images(synth_h5):
+    with Run.open(synth_h5) as run:
+        assert (run.raw_labels[~run.mask] == -2).all()
+        assert (run.raw_labels[run.mask] == -1).any()
+        assert np.isnan(run.probabilities[~run.mask]).all()
+        assert np.isfinite(run.probabilities[run.mask]).all()
+
+
+def test_resolve_min_tile_pixels_uses_two_fields():
+    from nwa4587_paper.io import resolve_min_tile_pixels
+
+    assert resolve_min_tile_pixels(0, 50) == 100       # a stored 0 means null: twice min_cluster_size
+    assert resolve_min_tile_pixels(333, 50) == 333
+
+
+def test_cube_unknown_element_lists_the_valid_names(synth_h5):
+    with Run.open(synth_h5) as run:
+        for stage in ("raw", "denoised", "normalized"):
+            with pytest.raises(ValueError, match=r"unknown element 'Yb' for stage .*valid elements: Ca"):
+                run.cube(stage, None, ["Yb"])

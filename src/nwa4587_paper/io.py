@@ -224,6 +224,55 @@ class Run:
     def raw_channel(self, name: str) -> np.ndarray:
         return self.node(f"raw/{name}")[:].astype(np.float32)
 
+    def _need_group(self, name: str) -> None:
+        if name not in self.f:
+            raise MissingInput(f"{Path(self.f.filename).name} has no '{name}' group; "
+                               "regenerate it with `paper karak`")
+
+    def cube(self, stage: str, window=None, elements: list[str] | None = None) -> np.ndarray:
+        """(h, w, c) float32 cube of `stage` ('raw', 'denoised' or 'normalized'), read by slice.
+        window is a (row slice, col slice) pair; elements default to the stage's element order."""
+        if stage not in ("raw", "denoised", "normalized"):
+            raise ValueError(f"unknown stage '{stage}'; use raw, denoised or normalized")
+        self._need_group(stage)
+        rs, cs = window if window is not None else (slice(None), slice(None))
+        if stage == "raw":
+            order = [str(x) for x in json.loads(self.attr("raw", "element_names"))]
+        else:
+            raw = self.attr(stage, "element_order")
+            order = json.loads(raw) if isinstance(raw, str) else [str(x) for x in raw]
+        names = elements or order
+        unknown = [e for e in names if e not in order]
+        if unknown:
+            raise ValueError(f"unknown element '{unknown[0]}' for stage '{stage}'; "
+                             f"valid elements: {', '.join(order)}")
+        if stage == "raw":
+            dsets = [self.node(f"raw/{e}") for e in names]
+            parts = [lambda k, d=d: d[rs, cs] for d in dsets]
+        else:
+            ds = self.node(f"{stage}/cube")
+            parts = [lambda k, e=e: ds[rs, cs, order.index(e)] for e in names]
+        first = parts[0](0)
+        out = np.empty(first.shape + (len(names),), np.float32)
+        out[:, :, 0] = first
+        for k in range(1, len(names)):
+            out[:, :, k] = parts[k](k)
+        return out
+
+    @cached_property
+    def raw_labels(self) -> np.ndarray:
+        """Labels before the cleanup and splits: -1 for noise, -2 outside the mask."""
+        img = np.full(self.geometry.shape_2x, -2, np.int32)
+        img[self.mineral_indices[:, 0], self.mineral_indices[:, 1]] = self.node("clusters/raw_labels")[:]
+        return img
+
+    @cached_property
+    def probabilities(self) -> np.ndarray:
+        """HDBSCAN membership probability per pixel, NaN outside the mask."""
+        img = np.full(self.geometry.shape_2x, np.nan, np.float32)
+        img[self.mineral_indices[:, 0], self.mineral_indices[:, 1]] = self.node("clusters/probabilities")[:]
+        return img
+
     # ----- geometry and flow -----
     @cached_property
     def geometry(self) -> Geometry:
@@ -277,3 +326,17 @@ def load_bse_1x(eds_dir: Path, header_trim_px: int) -> np.ndarray:
     Image.MAX_IMAGE_PIXELS = None
     arr = np.asarray(Image.open(find_png(eds_dir, "SEM")).convert("L"), dtype=np.float32) / 255.0
     return arr[header_trim_px:, :]
+
+
+def resolve_min_tile_pixels(min_tile_pixels: int, min_cluster_size: int) -> int:
+    """The tile-size floor karak uses. A flow stores a null `min_tile_pixels` as 0.
+
+    The rule stays in karak. Its function reads only these two fields, so two small
+    stand-ins carry them.
+    """
+    from types import SimpleNamespace
+
+    from karak.clustering.tiling import resolve_min_tile_pixels as karak_resolve
+
+    return karak_resolve(SimpleNamespace(min_tile_pixels=min_tile_pixels or None),
+                         SimpleNamespace(min_cluster_size=min_cluster_size))
