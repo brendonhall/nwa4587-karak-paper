@@ -294,30 +294,40 @@ def _write_confusion(path: Path, keys: dict[int, str], conf, mapping) -> None:
             w.writerow([key, *[int(v) for v in row]])
 
 
+def table3_rows(keys: dict[int, str]) -> list[dict]:
+    """Table 3 rows for the phases in `keys`: pipeline phase, TIMA phase and note."""
+    return [{"pipeline": C.DISPLAY_NAMES.get(key, key), "tima": tima_name, "note": note}
+            for key, tima_name, note in C.TABLE3_ROWS if key in keys.values()]
+
+
+def table4_rows(per_phase: dict) -> list[dict]:
+    """Table 4 rows, largest phase first: phase, precision, recall, f1 and pixels."""
+    rows = sorted(per_phase.items(), key=lambda kv: -kv[1]["pixel_count"])
+    return [{"phase": C.TABLE4_NAMES.get(k, k), "precision": v["precision"], "recall": v["recall"],
+             "f1": v["f1"], "pixels": v["pixel_count"]} for k, v in rows]
+
+
 def write_table3(path: Path, keys: dict[int, str]) -> None:
     lines = [r"\begin{tabular}{lll}", r"\toprule", r"Pipeline phase & TIMA phase & Note \\", r"\midrule"]
-    for key, tima_name, note in C.TABLE3_ROWS:
-        if key in keys.values():
-            lines.append(f"{_tex_escape(C.DISPLAY_NAMES.get(key, key))} & {_tex_escape(tima_name)} "
-                         f"& {_tex_escape(note)} \\\\")
+    for r in table3_rows(keys):
+        lines.append(f"{_tex_escape(r['pipeline'])} & {_tex_escape(r['tima'])} & {_tex_escape(r['note'])} \\\\")
     lines += [r"\bottomrule", r"\end{tabular}", ""]
     path.write_text("\n".join(lines))
 
 
 def write_table4(d: Path, per_phase: dict) -> None:
-    rows = sorted(per_phase.items(), key=lambda kv: -kv[1]["pixel_count"])
-    rows = [(C.TABLE4_NAMES.get(k, k), v) for k, v in rows]
+    rows = table4_rows(per_phase)
     with open(d / "table4_concordance.csv", "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["phase", "precision", "recall", "f1", "pixels"])
-        for name, v in rows:
-            w.writerow([name, f"{v['precision']:.2f}", f"{v['recall']:.2f}", f"{v['f1']:.2f}",
-                        v["pixel_count"]])
+        for r in rows:
+            w.writerow([r["phase"], f"{r['precision']:.2f}", f"{r['recall']:.2f}", f"{r['f1']:.2f}",
+                        r["pixels"]])
     lines = [r"\begin{tabular}{lrrrr}", r"\toprule", r"Phase & Precision & Recall & F1 & Pixels \\",
              r"\midrule"]
-    for name, v in rows:
-        px = f"{v['pixel_count']:,}".replace(",", "{,}")
-        lines.append(f"{_tex_escape(name)} & {v['precision']:.2f} & {v['recall']:.2f} & {v['f1']:.2f} "
+    for r in rows:
+        px = f"{r['pixels']:,}".replace(",", "{,}")
+        lines.append(f"{_tex_escape(r['phase'])} & {r['precision']:.2f} & {r['recall']:.2f} & {r['f1']:.2f} "
                      f"& {px} \\\\")
     lines += [r"\bottomrule", r"\end{tabular}", ""]
     (d / "table4_concordance.tex").write_text("\n".join(lines))

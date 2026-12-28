@@ -65,3 +65,19 @@ def test_fig5_window_clamps_frozen_position(synth_h5, monkeypatch):
     h, w = k.shape
     assert size == min(C.FIG5_WINDOW_SIZE, h, w)
     assert (x0, y0) == (w - size, h - size)
+
+
+def test_table_rows_match_the_written_tables(synth_h5, synth_tima, tmp_path):
+    with Run.open(synth_h5) as run:
+        res = tima.analyze(run, DataPaths(tima_png=synth_tima), **OFFSET)
+        tima.write_table3(tmp_path / "t3.tex", res.keys)
+        tima.write_table4(tmp_path, res.numbers["split"]["per_phase"])
+    r3 = tima.table3_rows(res.keys)
+    assert r3 and set(r3[0]) == {"pipeline", "tima", "note"}
+    tex3 = (tmp_path / "t3.tex").read_text()
+    assert all(r["pipeline"] in tex3 for r in r3) and tex3.count(r"\\") == len(r3) + 1
+    r4 = tima.table4_rows(res.numbers["split"]["per_phase"])
+    assert [r["pixels"] for r in r4] == sorted((r["pixels"] for r in r4), reverse=True)
+    csv_rows = [l.split(",") for l in (tmp_path / "table4_concordance.csv").read_text().splitlines()[1:]]
+    assert [(c[0], c[1], int(c[4])) for c in csv_rows] == [(r["phase"], f"{r['precision']:.2f}", r["pixels"])
+                                                          for r in r4]
