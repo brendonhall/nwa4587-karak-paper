@@ -260,15 +260,6 @@ def test_notebook_header_is_the_one_jupyterlab_writes(stem):
     assert text.startswith(JUPYTEXT_HEADER.format(version=nb.__version__))
 
 
-@pytest.fixture(autouse=True)
-def _close_figures():
-    """draw() leaves its figures open for the notebook; later tests expect none open."""
-    yield
-    import matplotlib.pyplot as plt
-
-    plt.close("all")
-
-
 def _cfg(tree: Path, out: Path, with_tima: bool) -> notebooks.NotebookConfig:
     return notebooks.NotebookConfig(h5=tree / "results/paperflow.h5", data=cli.data_paths(tree / "data"),
                                     out=out, tima_offset=(19, 51), with_tima=with_tima)
@@ -358,9 +349,12 @@ def test_save_draft_writes_under_drafts_only(all_results, cli_figures, tmp_path)
 
 
 def test_default_draw_equals_cli_output(all_results, cli_figures):
+    import matplotlib.pyplot as plt
+
     cfg = _cfg(Path("."), cli_figures, True)
     assert {k: notebooks.same_as_cli(notebooks.draw(k, all_results), k, cfg)
             for k in notebooks.figures.FIGURES} == {k: True for k in notebooks.figures.FIGURES}
+    assert plt.get_fignums() == []     # pyplot holds no drawn figure: memory follows the notebook's names
 
 
 def test_same_as_cli_is_none_without_the_cli_file_and_false_for_a_changed_style(all_results, cli_figures,

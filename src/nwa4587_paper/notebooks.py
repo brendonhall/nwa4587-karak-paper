@@ -203,13 +203,24 @@ def analyze_all(run: Run, cfg: NotebookConfig) -> dict[str, object]:
 
 def draw(key: str, results: dict, **style):
     """Figure `key` ("fig1" to "fig8") from its stage's result, or None with one line when that
-    stage has no result. Unknown style keys raise TypeError listing the valid keys."""
+    stage has no result. Unknown style keys raise TypeError listing the valid keys.
+
+    The figure leaves pyplot's list, so it lives only as long as a name holds it. A TIMA figure
+    holds several GB on the real sample. A figure is a reference cycle, so a released one stays
+    in memory until the cycle collector runs; draw runs it before it draws."""
+    import gc
+
+    import matplotlib.pyplot as plt
+
     spec = figures.FIGURES[key]
     if spec.stage not in results:
         print(f"{key}: skipped (no result for stage '{spec.stage}')")
         return None
     mod = figures.module(spec.stage)
-    return getattr(mod, spec.function)(results[spec.stage], **style)
+    gc.collect()
+    fig = getattr(mod, spec.function)(results[spec.stage], **style)
+    plt.close(fig)
+    return fig
 
 
 def _save(fig, key: str, base: Path) -> None:
