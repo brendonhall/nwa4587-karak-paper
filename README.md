@@ -61,6 +61,14 @@ The TIMA phase raster comes from TESCAN under a separate agreement. It is option
 Put it at `data/tima/phases.png` to make Figs 3 to 5 and Tables 3 and 4.
 Without it, `paper figures` skips the TIMA stage and the other stages run.
 
+## Notebooks
+
+Seven notebooks under `notebooks/` show each pipeline stage on the real section, from the raw maps to the figures.
+Install them with `uv sync --group notebooks`.
+Open a `.py` file in JupyterLab as a notebook, or run all seven with `uv run paper notebooks`.
+Notebook 07 draws Figs 1 to 8 and saves drafts to `results/notebooks/drafts/`, never to `results/figures/`.
+`notebooks/README.md` has the set-up, the run times and the memory each notebook needs.
+
 ## Using the figure functions
 
 Each stage module (`workflow`, `fingerprints`, `tima`, `xenotime`, `pyroxene`, `lamellae`) has two public functions.
