@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import figures
 from .io import DataPaths, MissingInput, MissingPhase, Run
 
 CELL_TIMEOUT_S = 900
@@ -174,6 +175,83 @@ def table(data: list[dict] | dict) -> Table:
         return Table(["name", "value"], [[k, v] for k, v in data.items()])
     cols = list(dict.fromkeys(k for rec in data for k in rec))
     return Table(cols, [[rec.get(c) for c in cols] for rec in data])
+
+
+# ----- notebook 07: the figures -----
+ANALYZE_ORDER = ("workflow", "fingerprints", "xenotime", "pyroxene", "lamellae", "tima")
+
+
+def analyze_all(run: Run, cfg: NotebookConfig) -> dict[str, object]:
+    """`{stage: Result}` with the arguments `paper figures` uses. TIMA runs only when
+    `cfg.with_tima`. A stage whose input is missing prints one line and is left out."""
+    from . import constants as C
+
+    results: dict[str, object] = {}
+    for stage in ANALYZE_ORDER:
+        if stage == "tima" and not cfg.with_tima:
+            continue
+        mod = figures.module(stage)
+        kw: dict = {}
+        if stage == "tima" and cfg.tima_offset:
+            kw = {"dx": cfg.tima_offset[0], "dy": cfg.tima_offset[1]}
+        elif stage == "lamellae":
+            kw = {"settings": C.LAMELLAE}
+        with guard(stage):
+            results[stage] = mod.analyze(run, cfg.data, **kw)
+    return results
+
+
+def draw(key: str, results: dict, **style):
+    """Figure `key` ("fig1" to "fig8") from its stage's result, or None with one line when that
+    stage has no result. Unknown style keys raise TypeError listing the valid keys."""
+    spec = figures.FIGURES[key]
+    if spec.stage not in results:
+        print(f"{key}: skipped (no result for stage '{spec.stage}')")
+        return None
+    mod = figures.module(spec.stage)
+    return getattr(mod, spec.function)(results[spec.stage], **style)
+
+
+def _save(fig, key: str, base: Path) -> None:
+    from . import render
+
+    mod = figures.module(figures.FIGURES[key].stage)
+    render.save(fig, base, rc=mod.SAVE_RC, close=False, **mod.SAVE_KW)
+
+
+def save_draft(fig, key: str, cfg: NotebookConfig) -> Path:
+    """Write `cfg.out/notebooks/drafts/<stem>.pdf` and `.png` as `paper figures` saves the figure;
+    the figure stays open. Returns the PNG path. Never writes under `cfg.out/figures`."""
+    d = Path(cfg.out) / "notebooks" / "drafts"
+    d.mkdir(parents=True, exist_ok=True)
+    base = d / figures.FIGURES[key].stem
+    _save(fig, key, base)
+    return base.with_suffix(".png")
+
+
+def same_as_cli(fig, key: str, cfg: NotebookConfig) -> bool | None:
+    """Whether `fig`, saved as `paper figures` saves it, has the pixels of
+    `cfg.out/figures/<stem>.png`; None when that file is absent."""
+    import tempfile
+
+    from . import render
+
+    stem = figures.FIGURES[key].stem
+    cli_png = Path(cfg.out) / "figures" / f"{stem}.png"
+    if not cli_png.is_file():
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        _save(fig, key, Path(tmp) / stem)
+        return render.pixel_hash(Path(tmp) / f"{stem}.png") == render.pixel_hash(cli_png)
+
+
+def style_table(stage: str) -> str:
+    """A markdown table of the stage module's STYLE keys and their defaults."""
+    lines = ["| key | default |", "|---|---|"]
+    for k, v in figures.module(stage).STYLE.items():
+        text = (f"{v:.4g}" if isinstance(v, float) else repr(v)).replace("|", r"\|")
+        lines.append(f"| `{k}` | {text} |")
+    return "\n".join(lines)
 
 
 # ----- running the notebooks -----

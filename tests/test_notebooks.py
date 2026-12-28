@@ -14,6 +14,7 @@ from nwa4587_paper.io import DataPaths, MissingInput, MissingPhase, Run  # noqa:
 
 STEMS = ["01_load_and_mask", "02_denoise_and_normalize", "03_pca", "04_clusters",
          "05_phase_splits", "06_phases_and_fingerprints"]
+ALL_STEMS = STEMS + ["07_figures"]
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -105,7 +106,7 @@ def test_old_file_skips_missing_groups(synth_tree, tmp_path):
     html = notebooks.execute(["02", "03", "04"], old, synth_tree / "data", tmp_path, (19, 51))
     for path in html:
         text = path.read_text()
-        assert "skipped (" in text and ("has no" in text or "not found" in text), path.name
+        assert "skipped (" in text and "has no '" in text and "not found" not in text, path.name
         assert "Traceback" not in text
 
 
@@ -185,14 +186,14 @@ def test_missing_notebook_dir_is_missing_input(tmp_path, monkeypatch, synth_tree
 
 def test_notebook_dir_is_the_repository_notebooks():
     assert notebooks.NOTEBOOK_DIR == REPO / "notebooks"
-    assert sorted(p.stem for p in notebooks.NOTEBOOK_DIR.glob("[0-9][0-9]_*.py"))[:6] == STEMS
+    assert sorted(p.stem for p in notebooks.NOTEBOOK_DIR.glob("[0-9][0-9]_*.py")) == ALL_STEMS
 
 
 def _code_cells(path: Path) -> list[str]:
     return [c.source for c in nb.read(path).cells if c.cell_type == "code"]
 
 
-@pytest.mark.parametrize("stem", STEMS)
+@pytest.mark.parametrize("stem", ALL_STEMS)
 def test_notebooks_hold_no_logic(stem):
     path = REPO / "notebooks" / f"{stem}.py"
     cells = _code_cells(path)
@@ -232,3 +233,160 @@ def test_timeout_and_dead_kernel_become_notebook_errors(exc_name, tmp_path, monk
     monkeypatch.setattr(notebooks, "NOTEBOOK_DIR", _one_notebook(tmp_path, "# %%\nx = 1\n"))
     with pytest.raises(notebooks.NotebookError, match="01_try"):
         notebooks.execute(None, synth_tree / "results/paperflow.h5", synth_tree / "data", tmp_path, None)
+
+
+# ----- notebook 07 -----
+JUPYTEXT_HEADER = """\
+# ---
+# jupyter:
+#   jupytext:
+#     formats: ipynb,py:percent
+#     text_representation:
+#       extension: .py
+#       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: {version}
+#   kernelspec:
+#     display_name: Python 3 (ipykernel)
+#     language: python
+#     name: python3
+# ---
+"""
+
+
+@pytest.mark.parametrize("stem", ALL_STEMS)
+def test_notebook_header_is_the_one_jupyterlab_writes(stem):
+    text = (REPO / "notebooks" / f"{stem}.py").read_text()
+    assert text.startswith(JUPYTEXT_HEADER.format(version=nb.__version__))
+
+
+@pytest.fixture(autouse=True)
+def _close_figures():
+    """draw() leaves its figures open for the notebook; later tests expect none open."""
+    yield
+    import matplotlib.pyplot as plt
+
+    plt.close("all")
+
+
+def _cfg(tree: Path, out: Path, with_tima: bool) -> notebooks.NotebookConfig:
+    return notebooks.NotebookConfig(h5=tree / "results/paperflow.h5", data=cli.data_paths(tree / "data"),
+                                    out=out, tima_offset=(19, 51), with_tima=with_tima)
+
+
+@pytest.fixture(scope="module")
+def cli_figures(synth_tree, tmp_path_factory):
+    """`paper figures` output for the synthetic tree, with the small colormap LUT."""
+    out = tmp_path_factory.mktemp("cli_out")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(C, "COLORMAP", C.ColormapSettings(lut_n=256, n_test=500, cmaps=("jet",)))
+        rc = cli.main(["figures", "--h5", str(synth_tree / "results/paperflow.h5"), "--data",
+                       str(synth_tree / "data"), "--out", str(out), "--tima-offset", "19,51"])
+    assert rc == 0
+    return out
+
+
+@pytest.fixture(scope="module")
+def all_results(synth_tree, tmp_path_factory):
+    cfg = _cfg(synth_tree, tmp_path_factory.mktemp("unused"), True)
+    with Run.open(cfg.h5) as run:
+        return notebooks.analyze_all(run, cfg)
+
+
+@pytest.fixture
+def synth_tree_without_eds(synth_tree, tmp_path):
+    root = tmp_path / "tree"
+    (root / "results").mkdir(parents=True)
+    shutil.copy(synth_tree / "results/paperflow.h5", root / "results/paperflow.h5")
+    shutil.copytree(synth_tree / "data/tima", root / "data/tima")
+    return root
+
+
+def test_analyze_all_skips_tima_by_default(synth_tree, tmp_path):
+    cfg = _cfg(synth_tree, tmp_path, False)
+    with Run.open(cfg.h5) as run:
+        results = notebooks.analyze_all(run, cfg)
+    assert set(results) == {"workflow", "fingerprints", "xenotime", "pyroxene", "lamellae"}
+
+
+def test_analyze_all_with_tima_has_every_stage(all_results):
+    assert set(all_results) == {notebooks.figures.FIGURES[k].stage for k in notebooks.figures.FIGURES}
+
+
+def test_draw_without_result_prints_and_returns_none(capsys):
+    assert notebooks.draw("fig3", {}) is None
+    assert notebooks.draw("fig1", {"tima": object()}) is None
+    assert capsys.readouterr().out.splitlines() == ["fig3: skipped (no result for stage 'tima')",
+                                                    "fig1: skipped (no result for stage 'workflow')"]
+
+
+def test_draw_unknown_key_and_unknown_style_key_raise(all_results):
+    with pytest.raises(KeyError, match="fig9"):
+        notebooks.draw("fig9", all_results)
+    with pytest.raises(TypeError, match="valid keys: fig_w"):
+        notebooks.draw("fig2", all_results, fig_width=7)
+
+
+def test_no_eds_directory_skips_fig1_and_fig7_only(synth_tree_without_eds, tmp_path, capsys):
+    cfg = _cfg(synth_tree_without_eds, tmp_path, False)
+    with Run.open(cfg.h5) as run:
+        results = notebooks.analyze_all(run, cfg)
+    assert set(results) == {"fingerprints", "xenotime", "lamellae"}
+    out = capsys.readouterr().out
+    assert "workflow: skipped (" in out and "pyroxene: skipped (" in out
+    drawn = {k: notebooks.draw(k, results) for k in ("fig1", "fig2", "fig6", "fig7", "fig8")}
+    assert [k for k, f in drawn.items() if f is None] == ["fig1", "fig7"]
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == ["fig1: skipped (no result for stage 'workflow')",
+                     "fig7: skipped (no result for stage 'pyroxene')"]
+
+
+def test_save_draft_writes_under_drafts_only(all_results, cli_figures, tmp_path):
+    out = tmp_path / "out"
+    shutil.copytree(cli_figures / "figures", out / "figures")
+    before = {p.name: p.stat().st_mtime_ns for p in (out / "figures").iterdir()}
+    cfg = _cfg(Path("."), out, True)
+    fig = notebooks.draw("fig2", all_results)
+    path = notebooks.save_draft(fig, "fig2", cfg)
+    drafts = out / "notebooks" / "drafts"
+    assert path.parent == drafts
+    assert (drafts / "fig2_fingerprints.png").stat().st_size > 0
+    assert (drafts / "fig2_fingerprints.pdf").stat().st_size > 0
+    assert {p.name: p.stat().st_mtime_ns for p in (out / "figures").iterdir()} == before
+    assert fig.axes        # not closed: the notebook can still show it
+    assert notebooks.same_as_cli(fig, "fig2", cfg) is True
+
+
+def test_default_draw_equals_cli_output(all_results, cli_figures):
+    cfg = _cfg(Path("."), cli_figures, True)
+    assert {k: notebooks.same_as_cli(notebooks.draw(k, all_results), k, cfg)
+            for k in notebooks.figures.FIGURES} == {k: True for k in notebooks.figures.FIGURES}
+
+
+def test_same_as_cli_is_none_without_the_cli_file_and_false_for_a_changed_style(all_results, cli_figures,
+                                                                                 tmp_path):
+    assert notebooks.same_as_cli(notebooks.draw("fig2", all_results), "fig2",
+                                 _cfg(Path("."), tmp_path, True)) is None
+    fig = notebooks.draw("fig2", all_results, title_pt=11)
+    assert notebooks.same_as_cli(fig, "fig2", _cfg(Path("."), cli_figures, True)) is False
+
+
+def test_style_table_lists_every_style_key_and_default():
+    from nwa4587_paper import fingerprints
+
+    text = notebooks.style_table("fingerprints")
+    lines = text.splitlines()
+    assert lines[0].startswith("| key | default |") and len(lines) == 2 + len(fingerprints.STYLE)
+    assert "| `n_cols` | 3 |" in lines
+
+
+def test_notebook_07_runs_on_synthetic_data(synth_tree, cli_figures, tmp_path):
+    out = tmp_path / "out"
+    shutil.copytree(cli_figures / "figures", out / "figures")
+    before = sorted(p.name for p in (out / "figures").iterdir())
+    [html] = notebooks.execute(["07"], synth_tree / "results/paperflow.h5", synth_tree / "data", out, (19, 51))
+    text = html.read_text()
+    assert html.name == "07_figures.html" and text.count("data:image/png;base64") >= 16
+    assert "Traceback" not in text and "skipped" not in text
+    assert sorted(p.name for p in (out / "figures").iterdir()) == before
+    assert not (out / "notebooks" / "drafts").exists()      # the save cells are commented out

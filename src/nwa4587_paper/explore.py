@@ -157,6 +157,7 @@ def tile_summary(run: Run) -> list[dict]:
 
     from .io import resolve_min_tile_pixels
 
+    run._need_group("clusters/tiled")
     t = run.node("clusters/tiled")
     min_px = resolve_min_tile_pixels(int(run.flow_param("hdb", "min_tile_pixels")),
                                      int(run.flow_param("hdb", "min_cluster_size")))

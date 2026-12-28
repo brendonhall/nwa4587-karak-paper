@@ -85,9 +85,9 @@ def test_missing_group_names_the_group(tmp_path, synth_h5):
     sub.mkdir()
     r = _without(synth_h5, sub, "clusters/tiled")
     with r:
-        with pytest.raises(MissingInput, match="'clusters/tiled'"):
+        with pytest.raises(MissingInput, match="no 'clusters/tiled' group"):
             explore.tile_summary(r)
-        with pytest.raises(MissingInput, match="'clusters/tiled'"):
+        with pytest.raises(MissingInput, match="no 'clusters/tiled' group"):
             explore.show_tiles(r)
 
 
