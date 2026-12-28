@@ -260,7 +260,7 @@ def style_table(stage: str) -> str:
     """A markdown table of the stage module's STYLE keys and their defaults."""
     lines = ["| key | default |", "|---|---|"]
     for k, v in figures.module(stage).STYLE.items():
-        text = (f"{v:.4g}" if isinstance(v, float) else repr(v)).replace("|", r"\|")
+        text = repr(v).replace("|", r"\|")      # repr: a copied value reproduces the default
         lines.append(f"| `{k}` | {text} |")
     return "\n".join(lines)
 

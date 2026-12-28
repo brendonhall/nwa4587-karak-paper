@@ -50,9 +50,10 @@ the peak resident set of the whole process tree.
 | `04_clusters.py` | tiles, rare phases, noise | `paperflow.h5` | 5 s | 1.1 GB |
 | `05_phase_splits.py` | each phase split | `paperflow.h5`; the PNGs for 1x splits | 56 s | 2.8 GB |
 | `06_phases_and_fingerprints.py` | names, Table 2, Fig 2 | `paperflow.h5` | 20 s | 4.0 GB |
-| `07_figures.py` | Figs 1 to 8 | `paperflow.h5`; the PNGs for Figs 1 and 7; the TIMA raster for Figs 3 to 5 | 304 s | 15.9 GB |
+| `07_figures.py` | Figs 1 to 8 and Tables 1 to 4 | `paperflow.h5`; the PNGs for Figs 1 and 7; the TIMA raster for Figs 3 to 5 | 304 s | 13.5 GB |
+| `07_figures.py` without TIMA | Figs 1, 2, 6, 7 and 8 | `paperflow.h5`; the PNGs | 146 s | 4.4 GB |
 
-No notebook needs a GPU. The 07 row includes the TIMA stage.
+No notebook needs a GPU. The first 07 row includes the TIMA stage. The second 07 row ran with `--data` set to a folder that holds `eds` and no `tima`.
 
 ## Change a figure
 
@@ -70,14 +71,14 @@ above each dictionary lists the valid keys and their defaults. A misspelled key 
 
 The notebook never writes to `results/figures/`, which the manuscript reads. Only
 `paper figures` writes there.
-Each drawn figure also reports `same_as_cli`. It is true when the default draw equals the
-figure of `paper figures`. The Checks cell at the end of the notebook shows all eight.
+Each default cell stores `same_as_cli` for its figure. It is true when the default draw equals
+the figure of `paper figures`. The Checks cell at the end of the notebook prints all of them.
 
 ## The TIMA switch
 
-The TIMA stage decodes a 10,800 by 14,736 pixel raster. It peaks at 15.9 GB of RAM, so use
+The TIMA stage decodes a 10,800 by 14,736 pixel raster. It peaks at 13.5 GB of RAM in notebook 07, so use
 it on a machine with 32 GB. `paper notebooks` sets `PAPER_WITH_TIMA=1` when `data/tima`
-holds a raster. In Lab, set `WITH_TIMA = True` in the second cell of notebook 07, or set
+holds a raster. In Lab, set `WITH_TIMA = True` in the cell of notebook 07 that sets `WITH_TIMA`, or set
 `PAPER_WITH_TIMA=1` before you start Lab. Without TIMA, Figs 3 to 5 print "skipped" and the
 other figures draw.
 

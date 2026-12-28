@@ -374,6 +374,16 @@ def test_style_table_lists_every_style_key_and_default():
     assert "| `n_cols` | 3 |" in lines
 
 
+def test_style_table_floats_reproduce_the_default():
+    for stage in ("workflow", "fingerprints", "xenotime", "pyroxene", "lamellae", "tima"):
+        mod = notebooks.figures.module(stage)
+        shown = {l.split("`")[1]: l.split("| ", 2)[2].rstrip(" |") for l in
+                 notebooks.style_table(stage).splitlines()[2:]}
+        for k, v in mod.STYLE.items():
+            if isinstance(v, float):
+                assert float(shown[k]) == v
+
+
 def test_notebook_07_runs_on_synthetic_data(synth_tree, cli_figures, tmp_path):
     out = tmp_path / "out"
     shutil.copytree(cli_figures / "figures", out / "figures")
@@ -381,6 +391,7 @@ def test_notebook_07_runs_on_synthetic_data(synth_tree, cli_figures, tmp_path):
     [html] = notebooks.execute(["07"], synth_tree / "results/paperflow.h5", synth_tree / "data", out, (19, 51))
     text = html.read_text()
     assert html.name == "07_figures.html" and text.count("data:image/png;base64") >= 16
-    assert "Traceback" not in text and "skipped" not in text
+    assert "Traceback" not in text and text.count("skipped") == 1      # only the source of the no-TIMA line
+    assert "<th>pipeline</th>" in text and "<th>precision</th>" in text      # Tables 3 and 4
     assert sorted(p.name for p in (out / "figures").iterdir()) == before
     assert not (out / "notebooks" / "drafts").exists()      # the save cells are commented out

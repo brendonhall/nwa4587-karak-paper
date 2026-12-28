@@ -27,17 +27,17 @@ import dataclasses
 
 from IPython.display import Markdown, display
 
-from nwa4587_paper import notebooks, tables
+from nwa4587_paper import notebooks, tables, tima
 from nwa4587_paper.io import Run
 
 cfg = notebooks.config(); run = Run.open(cfg.h5)
 
 # %% [markdown]
 # The TIMA stage draws Figs 3, 4 and 5. It needs the TIMA raster under `data/tima`, and it
-# peaks at 16.4 GB of RAM. `paper notebooks` turns it on when the raster is present.
+# peaks at 13.5 GB of RAM. `paper notebooks` turns it on when the raster is present.
 
 # %%
-# TIMA peaks at 16.4 GB of RAM: set WITH_TIMA = True only on a machine with 32 GB
+# TIMA peaks at 13.5 GB of RAM: set WITH_TIMA = True only on a machine with 32 GB
 WITH_TIMA = cfg.with_tima
 cfg = dataclasses.replace(cfg, with_tima=WITH_TIMA)
 same = {}
@@ -67,10 +67,23 @@ notebooks.table(dict(tables.table1_rows(run)))
 # %% [markdown]
 # ## Table 2: phase abundances
 #
-# Tables 3 and 4 compare the phases with TIMA. `paper tima` writes them under `OUT/tables`.
-
 # %%
 notebooks.table(tables.table2_rows(run))
+
+# %% [markdown]
+# ## Tables 3 and 4: comparison with TIMA
+#
+# Table 3 pairs each pipeline phase with its TIMA phase. Table 4 gives the agreement for each
+# phase. Both need the TIMA stage. `paper tima` writes them under `OUT/tables`.
+
+# %%
+tima_result = results.get("tima")
+if tima_result is None: print("tima: skipped (no result for stage 'tima')")
+else: display(notebooks.table(tima.table3_rows(tima_result.keys)))
+
+# %%
+if tima_result is not None:
+    display(notebooks.table(tima.table4_rows(tima_result.numbers["split"]["per_phase"])))
 
 # %% [markdown]
 # ## Fig 1: the workflow
@@ -78,6 +91,7 @@ notebooks.table(tables.table2_rows(run))
 # The five steps from the jet-coloured PNG export to the named phases. It needs the elemental PNGs.
 
 # %%
+fig = None
 fig = notebooks.draw("fig1", results)
 if fig is not None:
     display(fig)
@@ -104,6 +118,7 @@ if fig is not None: display(fig)
 # The mean of every denoised channel for each phase.
 
 # %%
+fig = None
 fig = notebooks.draw("fig2", results)
 if fig is not None:
     display(fig)
@@ -130,6 +145,7 @@ if fig is not None: display(fig)
 # The two phase maps side by side, in the colours of the TIMA correspondence.
 
 # %%
+fig = None
 fig = notebooks.draw("fig3", results)
 if fig is not None:
     display(fig)
@@ -156,6 +172,7 @@ if fig is not None: display(fig)
 # Where the two maps agree, and the agreement for each phase.
 
 # %%
+fig = None
 fig = notebooks.draw("fig4", results)
 if fig is not None:
     display(fig)
@@ -182,6 +199,7 @@ if fig is not None: display(fig)
 # Pigeonite and augite in karak and in TIMA, in the window with the most pyroxene.
 
 # %%
+fig = None
 fig = notebooks.draw("fig5", results)
 if fig is not None:
     display(fig)
@@ -208,6 +226,7 @@ if fig is not None: display(fig)
 # The largest xenotime grain on BSE, the phase map, and the Y and P intensities.
 
 # %%
+fig = None
 fig = notebooks.draw("fig6", results)
 if fig is not None:
     display(fig)
@@ -234,6 +253,7 @@ if fig is not None: display(fig)
 # The pyroxene split at 2x and at 1x, and the Ca / (Ca + Mg) ratios. It needs the elemental PNGs.
 
 # %%
+fig = None
 fig = notebooks.draw("fig7", results)
 if fig is not None:
     display(fig)
@@ -260,6 +280,7 @@ if fig is not None: display(fig)
 # The exsolution lamellae in the pyroxene grains: where they lie, their orientation and their spacing.
 
 # %%
+fig = None
 fig = notebooks.draw("fig8", results)
 if fig is not None:
     display(fig)
